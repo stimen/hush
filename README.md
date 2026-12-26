@@ -1,17 +1,83 @@
 # Hush
 
-Нативный macOS-плеер для локальной музыки (FLAC, ALAC, WAV, AIFF, MP3, AAC), построенный по дизайн-системе **Quiet Room v2**.
+Нативный macOS-плеер для локальной музыки (`FLAC`, `ALAC`, `WAV`, `AIFF`, `MP3`, `AAC`) в контрастной журнальной эстетике **Editorial Vinyl** (`#141311` / `#F4F1EA`).
 
-> Библиотека — чтобы выбрать. Focus Mode — чтобы слушать.
+Без подписок, облаков и рекомендательных алгоритмов.
 
 ---
 
-## Документация
+## Возможности
 
-- [docs/SPEC.md](docs/SPEC.md) — полная дизайн-спецификация «Quiet Room v2» (принципы, токены, типографика, экраны, анимации, компромиссы).
-- [docs/DECISIONS.md](docs/DECISIONS.md) — зафиксированные продуктовые решения и границы этапов (MVP v2 vs Вторая волна).
-- [docs/CHECKLIST.md](docs/CHECKLIST.md) — чеклист разработки и критерии приёмки по этапам.
-- [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) — модульная структура, граф зависимостей, владение состоянием и план нарезки Этапа 1.
+- **Local-first библиотека и lossless-воспроизведение:** сканирование локальных папок без изменения исходных файлов, поддержка `FLAC`, `ALAC`, `WAV`, `AIFF`, `MP3`, `AAC`, Pure Mode и CoreAudio Exclusive / Hog Mode.
+- **Editorial Vinyl UI:** светлая и тёмная темы (`#F4F1EA` / `#141311`), модульная сетка без визуального шума, русская и английская локализация (`EN` / `RU`).
+- **Клавиатурная навигация (`⌘1–⌘6`):** быстрое переключение между разделами `Archive` (`⌘1`), `Album` (`⌘2`), `Now Playing` (`⌘3`), `Lyrics` (`⌘4`), `Queue` (`⌘5`) и `Soulseek` (`⌘6`).
+- **Опциональная интеграция с Soulseek:** локальный Unix-socket мост (`nicotine-plugin/hush_bridge`) для Nicotine+ — поиск, ранжирование, staging-импорт и проверка дублей без обязательной настройки при чистом запуске.
+- **Тексты песен через LRCLIB:** автоматическая загрузка синхронизированных текстов (с поддержкой локальных `.lrc`, встроенных тегов и кэша).
+
+<!-- Скриншоты (раскомментируйте при публикации)
+## Скриншоты
+
+| Archive | Album | Now Playing |
+| --- | --- | --- |
+| ![Archive](docs/assets/archive.png) | ![Album](docs/assets/album.png) | ![Now Playing](docs/assets/player.png) |
+-->
+
+---
+
+## Установка (macOS v1.0.0)
+
+1. Скачайте образ `Hush-1.0.0-macOS.dmg` со страницы релизов:
+   https://github.com/stimen/hush/releases/latest
+2. Откройте `.dmg` и перетащите **Hush.app** в папку **Applications**.
+
+### Требования
+
+- macOS 15+ (Apple Silicon)
+
+### Первый запуск (ad-hoc подпись)
+
+Сборка подписана **ad-hoc**, без платной подписи Apple Developer ID и notarization. При первом запуске Gatekeeper может показать предупреждение:
+
+- Откройте приложение через **ПКМ → Открыть** (правый клик в Finder → «Открыть»), **либо**
+- Выполните в терминале:
+
+```bash
+xattr -cr /Applications/Hush.app
+```
+
+### Контрольная сумма (SHA-256)
+
+Для опубликованного `Hush-1.0.0-macOS.dmg` из релиза `v1.0.0`:
+
+```text
+4b3cf9452768dc076c6866ef762f8d5a33361b7b165279e610ee8f8b9dc94716  Hush-1.0.0-macOS.dmg
+```
+
+Проверить локально:
+
+```bash
+shasum -a 256 -c Hush-1.0.0-macOS.dmg.sha256
+```
+
+---
+
+## Сборка из исходников
+
+Требуется Xcode 16+ / Swift 6+ на macOS 15+:
+
+```bash
+# Сборка
+swift build
+
+# Тесты
+swift test
+
+# Запуск из терминала
+swift run Hush
+
+# Сборка Release-бандла build/Hush.app
+./scripts/build-app.sh
+```
 
 ---
 
@@ -20,52 +86,32 @@
 ```text
 Hush/
 ├── README.md
-├── docs/
-│   ├── SPEC.md
-│   ├── DECISIONS.md
-│   ├── CHECKLIST.md
-│   └── ARCHITECTURE.md
-├── Sources/
-│   └── Hush/
-│       ├── App/           # Точка входа, оболочка окна, сайдбар, хоткеи, маршруты Focus Mode
-│       ├── Library/       # Модели треков/альбомов, FLAC/AVAsset сканер, сетка Albums, Empty state
-│       ├── Album/         # Album Page (max-width 920px), треклист, Play/Shuffle, футер
-│       ├── Player/        # PlayerStore, плавный прогресс 60 fps, MiniPlayerBar
-│       ├── FocusMode/     # Focus Mode, 3-узловой градиент + шум, Idle Fade 4s, crossfade арта
-│       ├── Queue/         # Честная очередь (Now Playing / Play Next / From Source) и slide-over
-│       ├── DesignSystem/  # Токены Quiet Room v2, SF Pro / SF Mono, ArtworkView (6/8/10/12), кривые
-│       ├── Audio/         # AVAudioEngine-движок, CoreAudio output device, seek/volume
-│       └── Persistence/   # Bookmarks папок, кэш индекса и обложек, локальные настройки
-└── Tests/
-    └── HushTests/         # Юнит-тесты очереди, сканера и доменной логики
+├── Package.swift
+├── Sources/Hush/
+│   ├── App/             # Точка входа, навигация, локализация, шорткаты
+│   ├── Audio/           # AVAudioEngine, Pure Mode, CoreAudio HAL, resampling
+│   ├── Library/         # Сканер, модели, FLAC-метаданные, кэш
+│   ├── Album/           # Страница альбома и треклист
+│   ├── Player/          # Воспроизведение, прогресс, аудио-поповер
+│   ├── Queue/           # Очередь воспроизведения
+│   ├── Lyrics/          # Локальные .lrc, LRCLIB, кэш и WhisperKit
+│   ├── Soulseek/        # Клиент моста Nicotine+, ранжирование, импортёр
+│   ├── Themes/          # Editorial Vinyl тема, шрифты и настройки
+│   ├── DesignSystem/    # Базовые токены, обложки и компоненты
+│   └── Persistence/     # Bookmarks, кэш индекса и обложек
+├── Tests/HushTests/     # Юнит-тесты
+├── nicotine-plugin/     # Плагин hush_bridge для Nicotine+
+├── scripts/             # Скрипты сборки и генерации иконки
+├── docs/                # Статический сайт (GitHub Pages)
+└── internal-docs/       # Внутренняя документация разработки
 ```
 
 ---
 
-## Сборка и запуск
+## Внутренняя документация
 
-> **Статус:** собран **Этап 1 (Первый срез MVP)** — приложение компилируется, проходит 38 юнит-тестов и готово к ручной приёмке на локальных FLAC-файлах.
-
-### Требования
-
-- macOS 15+ (Apple Silicon / Intel), Xcode 16+ / Swift 6+ (в текущем окружении проверено: Xcode 27.2, Swift 6.4.2).
-
-### Команды
-
-```bash
-# Сборка из терминала
-swift build
-
-# Запуск тестов (38 тестов в 6 наборах)
-swift test
-
-# Запуск приложения напрямую
-swift run Hush
-
-# Сборка Release-бандла build/Hush.app с иконкой AppIcon.icns
-./scripts/build-app.sh
-open build/Hush.app
-
-# Или открыть и запустить в Xcode (⌘R)
-open Package.swift
-```
+- [internal-docs/SPEC.md](internal-docs/SPEC.md) — дизайн-спецификация.
+- [internal-docs/DECISIONS.md](internal-docs/DECISIONS.md) — зафиксированные продуктовые решения и границы этапов.
+- [internal-docs/CHECKLIST.md](internal-docs/CHECKLIST.md) — чеклист разработки и критерии приёмки.
+- [internal-docs/ARCHITECTURE.md](internal-docs/ARCHITECTURE.md) — модульная структура и владение состоянием.
+- [internal-docs/SOULSEEK_CHECKLIST.md](internal-docs/SOULSEEK_CHECKLIST.md) — чеклист проверки интеграции Soulseek.
