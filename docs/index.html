@@ -1,0 +1,283 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Hush v1.0.0 — Локальный аудиоплеер для macOS</title>
+  <meta name="description" content="Локальный аудиоплеер для macOS в эстетике виниловых конвертов. Без подписок, облаков и алгоритмов.">
+  <meta name="color-scheme" content="light">
+  <link rel="stylesheet" href="styles.css">
+</head>
+<body>
+  <a class="skip-link" href="#main">Перейти к содержанию</a>
+
+  <header class="topbar">
+    <div class="container topbar-inner">
+      <div class="brand">
+        <a class="brand-name" href="#top">HUSH</a>
+        <span class="brand-version" aria-label="Версия 1.0.0">
+          <span class="accent-dot" aria-hidden="true"></span>v1.0.0
+        </span>
+      </div>
+      <nav class="nav" aria-label="Основная навигация">
+        <a href="#screenshots">Скриншоты</a>
+        <a href="#install">Установка</a>
+        <a href="https://github.com/stimen/hush" target="_blank" rel="noopener noreferrer">GitHub</a>
+      </nav>
+    </div>
+  </header>
+
+  <main id="main">
+    <section class="hero" id="top">
+      <div class="container">
+        <div class="hero-copy">
+          <h1 class="hero-title">HUSH</h1>
+          <p class="hero-lead">
+            Локальный аудиоплеер для macOS в эстетике виниловых конвертов. Без подписок, облаков и алгоритмов.
+          </p>
+          <div class="hero-actions">
+            <a
+              class="btn btn-primary"
+              href="https://github.com/stimen/hush/releases/download/v1.0.0/Hush-1.0.0-macOS.dmg"
+            >
+              Скачать v1.0.0 (.dmg)
+            </a>
+            <a
+              class="btn btn-secondary"
+              href="https://github.com/stimen/hush"
+              target="_blank"
+              rel="noopener noreferrer"
+            >
+              Исходный код на GitHub
+            </a>
+          </div>
+          <p class="hero-meta">
+            <span>macOS · ~4.1 MB · Apple Silicon (arm64)</span>
+            <span class="meta-sep" aria-hidden="true">/</span>
+            <a
+              class="meta-link"
+              href="https://github.com/stimen/hush/releases/download/v1.0.0/Hush-1.0.0-macOS.dmg.sha256"
+            >
+              .sha256
+            </a>
+          </p>
+        </div>
+
+        <figure class="hero-frame">
+          <img
+            src="assets/album.png"
+            alt="Hush — экран альбома в эстетике винилового конверта"
+            width="1440"
+            height="900"
+            fetchpriority="high"
+          >
+        </figure>
+      </div>
+    </section>
+
+    <section class="section" id="screenshots" aria-labelledby="screenshots-heading">
+      <div class="container">
+        <div class="section-head">
+          <h2 id="screenshots-heading">Скриншоты</h2>
+          <span class="section-note">Editorial Vinyl · macOS</span>
+        </div>
+
+        <div class="gallery-grid">
+          <figure class="gallery-item">
+            <div class="gallery-media">
+              <img
+                src="assets/archive.png"
+                alt="Библиотека и архив локальных альбомов Hush"
+                width="1440"
+                height="900"
+                loading="lazy"
+              >
+            </div>
+            <figcaption class="gallery-caption">Архив локальной медиатеки с обложками и каталожными кодами.</figcaption>
+          </figure>
+
+          <figure class="gallery-item">
+            <div class="gallery-media">
+              <img
+                src="assets/album.png"
+                alt="Страница альбома с треклистом и параметрами аудио"
+                width="1440"
+                height="900"
+                loading="lazy"
+              >
+            </div>
+            <figcaption class="gallery-caption">Экран альбома: стороны пластинки, треклист и битрейт.</figcaption>
+          </figure>
+
+          <figure class="gallery-item">
+            <div class="gallery-media">
+              <img
+                src="assets/player.png"
+                alt="Режим прослушивания и тексты песен в Hush"
+                width="1440"
+                height="900"
+                loading="lazy"
+              >
+            </div>
+            <figcaption class="gallery-caption">Фокус-режим плеера, очередь воспроизведения и лирика.</figcaption>
+          </figure>
+        </div>
+      </div>
+    </section>
+
+    <section class="section" id="features" aria-labelledby="features-heading">
+      <div class="container">
+        <div class="section-head">
+          <h2 id="features-heading">Ключевые особенности</h2>
+          <span class="section-note">4 принципа</span>
+        </div>
+
+        <div class="features-grid">
+          <article class="feature-card">
+            <h3 class="feature-title">Local-first</h3>
+            <p class="feature-desc">
+              Только локальные файлы (FLAC/lossless), без аккаунтов, подписок и телеметрии.
+            </p>
+          </article>
+
+          <article class="feature-card">
+            <h3 class="feature-title">Editorial Vinyl UI</h3>
+            <p class="feature-desc">
+              Контрастный интерфейс «тушь на бумаге» и быстрые хоткеи <kbd>⌘1–⌘6</kbd>.
+            </p>
+          </article>
+
+          <article class="feature-card">
+            <h3 class="feature-title">Soulseek (Nicotine+)</h3>
+            <p class="feature-desc">
+              Опциональный мост для поиска и пополнения локальной медиатеки.
+            </p>
+          </article>
+
+          <article class="feature-card">
+            <h3 class="feature-title">Тексты песен</h3>
+            <p class="feature-desc">
+              Чистый экран лирики с загрузкой текстов через LRCLIB.
+            </p>
+          </article>
+        </div>
+      </div>
+    </section>
+
+    <section class="section" id="install" aria-labelledby="install-heading">
+      <div class="container">
+        <div class="section-head">
+          <h2 id="install-heading">Установка и первый запуск</h2>
+          <span class="section-note">macOS 15+ · arm64</span>
+        </div>
+
+        <div class="install-grid">
+          <div class="install-steps">
+            <ol class="step-list">
+              <li class="step-item">
+                <span class="step-index" aria-hidden="true">01</span>
+                <div class="step-body">
+                  <h3>Скопируйте приложение</h3>
+                  <p>Откройте скачанный образ <code>Hush-1.0.0-macOS.dmg</code> и перетащите <code>Hush.app</code> в папку <code>/Applications</code>.</p>
+                </div>
+              </li>
+
+              <li class="step-item">
+                <span class="step-index" aria-hidden="true">02</span>
+                <div class="step-body">
+                  <h3>Первый запуск (ad-hoc подпись)</h3>
+                  <p>
+                    Сборка подписана локально без платного Apple Developer ID, поэтому macOS Gatekeeper может заблокировать первый запуск. Нажмите по <code>Hush.app</code> <strong>ПКМ → Открыть</strong>, либо снимите карантин в Терминале:
+                  </p>
+                  <div class="code-row">
+                    <pre><code>xattr -cr /Applications/Hush.app</code></pre>
+                    <button
+                      type="button"
+                      class="copy-btn"
+                      data-copy="xattr -cr /Applications/Hush.app"
+                      aria-label="Скопировать команду xattr"
+                    >
+                      Копировать
+                    </button>
+                  </div>
+                </div>
+              </li>
+            </ol>
+          </div>
+
+          <aside class="checksum-box" aria-labelledby="sha-heading">
+            <div class="checksum-head">
+              <h3 id="sha-heading">Контрольная сумма SHA-256</h3>
+              <span class="checksum-tag">Hush-1.0.0-macOS.dmg</span>
+            </div>
+            <p class="checksum-hash" id="sha256-value">4b3cf9452768dc076c6866ef762f8d5a33361b7b165279e610ee8f8b9dc94716</p>
+            <div class="checksum-actions">
+              <button
+                type="button"
+                class="copy-btn copy-btn-primary"
+                data-copy="4b3cf9452768dc076c6866ef762f8d5a33361b7b165279e610ee8f8b9dc94716"
+              >
+                Копировать SHA-256
+              </button>
+              <a
+                class="checksum-file-link"
+                href="https://github.com/stimen/hush/releases/download/v1.0.0/Hush-1.0.0-macOS.dmg.sha256"
+              >
+                Скачать .sha256
+              </a>
+            </div>
+            <p class="checksum-verify">
+              Проверка: <code>shasum -a 256 Hush-1.0.0-macOS.dmg</code>
+            </p>
+          </aside>
+        </div>
+      </div>
+    </section>
+  </main>
+
+  <footer class="footer">
+    <div class="container footer-inner">
+      <span class="footer-brand">Hush v1.0.0</span>
+      <nav class="footer-links" aria-label="Ссылки релиза">
+        <a href="https://github.com/stimen/hush" target="_blank" rel="noopener noreferrer">GitHub</a>
+        <a href="https://github.com/stimen/hush/releases/tag/v1.0.0" target="_blank" rel="noopener noreferrer">Releases</a>
+        <a href="https://github.com/stimen/hush/releases/download/v1.0.0/Hush-1.0.0-macOS.dmg.sha256">SHA-256</a>
+      </nav>
+    </div>
+  </footer>
+
+  <script>
+    document.querySelectorAll('.copy-btn').forEach(function (btn) {
+      btn.addEventListener('click', function () {
+        var text = btn.getAttribute('data-copy');
+        var original = btn.textContent;
+        function done() {
+          btn.textContent = 'Скопировано';
+          btn.classList.add('is-copied');
+          setTimeout(function () {
+            btn.textContent = original;
+            btn.classList.remove('is-copied');
+          }, 1800);
+        }
+        if (navigator.clipboard && navigator.clipboard.writeText) {
+          navigator.clipboard.writeText(text).then(done).catch(fallback);
+        } else {
+          fallback();
+        }
+        function fallback() {
+          var ta = document.createElement('textarea');
+          ta.value = text;
+          ta.setAttribute('readonly', '');
+          ta.style.position = 'fixed';
+          ta.style.opacity = '0';
+          document.body.appendChild(ta);
+          ta.select();
+          document.execCommand('copy');
+          document.body.removeChild(ta);
+          done();
+        }
+      });
+    });
+  </script>
+</body>
+</html>
