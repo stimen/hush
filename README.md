@@ -102,16 +102,5 @@ Hush/
 ├── Tests/HushTests/     # Юнит-тесты
 ├── nicotine-plugin/     # Плагин hush_bridge для Nicotine+
 ├── scripts/             # Скрипты сборки и генерации иконки
-├── docs/                # Статический сайт (GitHub Pages)
-└── internal-docs/       # Внутренняя документация разработки
+└── docs/                # Статический сайт (GitHub Pages)
 ```
-
----
-
-## Внутренняя документация
-
-- [internal-docs/SPEC.md](internal-docs/SPEC.md) — дизайн-спецификация.
-- [internal-docs/DECISIONS.md](internal-docs/DECISIONS.md) — зафиксированные продуктовые решения и границы этапов.
-- [internal-docs/CHECKLIST.md](internal-docs/CHECKLIST.md) — чеклист разработки и критерии приёмки.
-- [internal-docs/ARCHITECTURE.md](internal-docs/ARCHITECTURE.md) — модульная структура и владение состоянием.
-- [internal-docs/SOULSEEK_CHECKLIST.md](internal-docs/SOULSEEK_CHECKLIST.md) — чеклист проверки интеграции Soulseek.
