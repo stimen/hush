@@ -1,0 +1,213 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Lyrics / Liner Notes — Hush</title>
+  <script src="https://cdn.tailwindcss.com?plugins=forms,container-queries"></script>
+  <script id="tailwind-config" src="../../tailwind.config.js"></script>
+  <link href="https://fonts.googleapis.com/css2?family=Barlow+Condensed:wght@600;700&display=swap" rel="stylesheet">
+  <link href="https://fonts.googleapis.com/css2?family=Commissioner:wght@400;600&display=swap" rel="stylesheet">
+  <link href="https://fonts.googleapis.com/css2?family=Reddit+Mono:wght@500&display=swap" rel="stylesheet">
+  <link href="https://fonts.googleapis.com/css2?family=Noto+Sans+JP:wght@400;500;700&display=swap" rel="stylesheet">
+  <link href="https://fonts.googleapis.com/css2?family=Material+Symbols+Outlined:wght,FILL@100..700,0..1&display=block" rel="stylesheet">
+  <style>
+    .material-symbols-outlined { display: inline-block; width: 1em; height: 1em; line-height: 1 !important; box-sizing: content-box; overflow: hidden; white-space: nowrap; direction: ltr; vertical-align: middle; }
+    [hidden] { display: none !important; }
+    .writing-vertical-rl { writing-mode: vertical-rl; text-orientation: mixed; }
+    .font-jp { font-family: "Noto Sans JP", "Commissioner", sans-serif; }
+  </style>
+</head>
+<body class="bg-paper-white text-on-paper-white antialiased selection:bg-matte-black selection:text-on-matte-black">
+
+  <div class="min-h-screen w-full grid grid-cols-1 md:grid-cols-[88px_minmax(0,1fr)] bg-paper-white">
+
+    <!-- LEFT EDGE: VERTICAL JAPANESE OBI-STRIP -->
+    <aside
+      aria-label="Japanese Obi Strip"
+      class="bg-matte-black text-on-matte-black border-b md:border-b-0 md:border-r border-hairline-dark flex md:flex-col justify-between items-center py-gutter-md px-gutter-md md:py-gutter-xl md:px-0 min-h-0 md:min-h-screen"
+    >
+      <div class="flex md:flex-col items-center gap-gutter-md">
+        <button
+          id="obi-play-toggle"
+          type="button"
+          aria-label="Toggle playback status"
+          class="flex md:flex-col items-center gap-gutter-sm focus-visible:outline focus-visible:outline-2 focus-visible:outline-vermilion-red p-gutter-xs rounded-none"
+        >
+          <span
+            id="vermilion-marker"
+            data-component-id="badge-dot"
+            data-component-type="badge"
+            data-component-variant="dot"
+            role="status"
+            aria-label="Playing"
+            class="inline-block w-3 h-3 bg-vermilion-red rounded-none transition-opacity duration-state-change"
+          ></span>
+          <span id="obi-status-en" data-design-text-token="label-sm" class="font-label text-label-sm text-on-matte-black uppercase tracking-widest md:writing-vertical-rl">PLAYING</span>
+          <span id="obi-status-jp" data-design-text-token="label-sm" class="font-jp font-label text-label-sm text-ink-on-dark-muted md:writing-vertical-rl">再生中</span>
+        </button>
+      </div>
+
+      <div class="flex md:flex-col items-center gap-gutter-sm my-0 md:my-gutter-lg">
+        <span data-design-text-token="label-sm" class="hidden md:inline-block font-jp font-label text-label-sm text-ink-on-dark-muted writing-vertical-rl mb-gutter-sm">ライナーノーツ</span>
+        <span data-design-text-token="label-md" class="font-label text-label-md text-on-matte-black tabular-nums px-gutter-sm py-gutter-xs border border-on-matte-black bg-hairline-dark rounded-none">01</span>
+      </div>
+
+      <div class="flex md:flex-col items-center gap-gutter-sm border-l md:border-l-0 md:border-t border-hairline-dark pl-gutter-md md:pl-0 md:pt-gutter-lg">
+        <span data-design-text-token="label-sm" class="font-label text-label-sm text-on-matte-black uppercase tabular-nums md:writing-vertical-rl">DAC 96 kHz</span>
+        <span data-design-text-token="label-sm" class="hidden md:inline-block font-jp font-label text-label-sm text-ink-on-dark-muted writing-vertical-rl">24BIT PCM · 東京録音</span>
+      </div>
+    </aside>
+
+    <!-- FOLDED MATTE VINYL INSERT BOOKLET -->
+    <main class="grid grid-cols-1 lg:grid-cols-[minmax(0,1fr)_360px] min-w-0 min-h-screen">
+
+      <!-- Left Fold: Synchronized Lyrics / Spoken Liner Sheet -->
+      <section aria-label="Insert Booklet Text" class="p-gutter-lg md:p-page-margin flex flex-col justify-between border-b lg:border-b-0 lg:border-r border-hairline-light">
+
+        <!-- Booklet Header -->
+        <header class="flex flex-wrap items-center justify-between gap-gutter-md border-b border-matte-black pb-gutter-md">
+          <div class="flex items-center gap-gutter-md">
+            <span data-design-text-token="label-sm" class="px-gutter-sm py-gutter-xs bg-matte-black text-on-matte-black font-label text-label-sm uppercase tabular-nums rounded-none">INSERT · SHEET 01</span>
+            <h1 data-design-text-token="headline-md" class="font-headline text-headline-md text-on-paper-white uppercase">
+              01. STILLNESS BEFORE RAIN
+            </h1>
+          </div>
+          <span data-design-text-token="label-sm" class="font-label text-label-sm text-ink-muted uppercase tabular-nums">SIDE A · 04:18</span>
+        </header>
+
+        <!-- Synchronized Lines with Margin Timestamps & Vermilion Indicator Bar -->
+        <div id="lyrics-container" class="py-gutter-xl flex flex-col gap-gutter-lg my-auto">
+
+          <button type="button" data-line="0" class="lyric-line text-left grid grid-cols-[64px_minmax(0,1fr)] items-center gap-gutter-md pl-gutter-md border-l-4 border-transparent hover:border-hairline-light transition-colors duration-state-change">
+            <span data-design-text-token="label-sm" class="font-label text-label-sm text-ink-muted tabular-nums">00:24</span>
+            <span data-design-text-token="headline-lg" class="font-headline text-headline-lg-mobile md:text-headline-lg text-ink-muted uppercase">
+              FIRST LIGHT ON THE PAPER SCREEN
+            </span>
+          </button>
+
+          <button type="button" data-line="1" class="lyric-line text-left grid grid-cols-[64px_minmax(0,1fr)] items-center gap-gutter-md pl-gutter-md border-l-4 border-transparent hover:border-hairline-light transition-colors duration-state-change">
+            <span data-design-text-token="label-sm" class="font-label text-label-sm text-ink-muted tabular-nums">00:58</span>
+            <span data-design-text-token="headline-lg" class="font-headline text-headline-lg-mobile md:text-headline-lg text-ink-muted uppercase">
+              TAPE HISS HOLDS THE EMPTY ROOM
+            </span>
+          </button>
+
+          <!-- Active Current Line with Vermilion Indicator Bar -->
+          <button type="button" data-line="2" aria-current="true" class="lyric-line text-left grid grid-cols-[64px_minmax(0,1fr)] items-center gap-gutter-md pl-gutter-md border-l-4 border-vermilion-red transition-colors duration-state-change">
+            <span data-design-text-token="label-sm" class="font-label text-label-sm text-on-paper-white tabular-nums">01:42</span>
+            <span data-design-text-token="display-lg" class="font-headline text-display-lg-mobile md:text-display-lg text-on-paper-white uppercase leading-none">
+              STILLNESS BEFORE THE FIRST DROP FALLS
+            </span>
+          </button>
+
+          <button type="button" data-line="3" class="lyric-line text-left grid grid-cols-[64px_minmax(0,1fr)] items-center gap-gutter-md pl-gutter-md border-l-4 border-transparent hover:border-hairline-light transition-colors duration-state-change">
+            <span data-design-text-token="label-sm" class="font-label text-label-sm text-ink-muted tabular-nums">02:19</span>
+            <span data-design-text-token="headline-lg" class="font-headline text-headline-lg-mobile md:text-headline-lg text-ink-muted uppercase">
+              FELT HAMMERS REST AGAINST THE WIRE
+            </span>
+          </button>
+
+          <button type="button" data-line="4" class="lyric-line text-left grid grid-cols-[64px_minmax(0,1fr)] items-center gap-gutter-md pl-gutter-md border-l-4 border-transparent hover:border-hairline-light transition-colors duration-state-change">
+            <span data-design-text-token="label-sm" class="font-label text-label-sm text-ink-muted tabular-nums">03:04</span>
+            <span data-design-text-token="headline-lg" class="font-headline text-headline-lg-mobile md:text-headline-lg text-ink-muted uppercase">
+              SHIBUYA CROSSING FADES TO GREY
+            </span>
+          </button>
+
+          <button type="button" data-line="5" class="lyric-line text-left grid grid-cols-[64px_minmax(0,1fr)] items-center gap-gutter-md pl-gutter-md border-l-4 border-transparent hover:border-hairline-light transition-colors duration-state-change">
+            <span data-design-text-token="label-sm" class="font-label text-label-sm text-ink-muted tabular-nums">03:48</span>
+            <span data-design-text-token="headline-lg" class="font-headline text-headline-lg-mobile md:text-headline-lg text-ink-muted uppercase">
+              ONLY THE GROOVE REMAINS AWAKE
+            </span>
+          </button>
+        </div>
+
+        <!-- Booklet Footer -->
+        <footer class="pt-gutter-md border-t border-hairline-light flex items-center justify-between">
+          <span data-design-text-token="label-sm" class="font-label text-label-sm text-ink-muted uppercase">CLICK ANY LINE TO CUE</span>
+          <span data-design-text-token="label-sm" class="font-label text-label-sm text-ink-muted uppercase tabular-nums">PAGE 01 / 02</span>
+        </footer>
+      </section>
+
+      <!-- Right Fold: Archival Liner Notes & Recording Credits -->
+      <aside aria-label="Archival Liner Notes" class="bg-paper-surface-dim p-gutter-lg md:p-page-margin flex flex-col justify-between gap-gutter-xl">
+        <div class="flex flex-col gap-gutter-lg">
+          <div class="border-b border-matte-black pb-gutter-sm flex items-center justify-between">
+            <span data-design-text-token="label-sm" class="font-label text-label-sm text-on-paper-white uppercase">LINER NOTES</span>
+            <span data-design-text-token="label-sm" class="font-jp font-label text-label-sm text-ink-muted">解説</span>
+          </div>
+
+          <p data-design-text-token="body-md" class="font-body text-body-md text-on-paper-white text-pretty">
+            Recorded between 02:00 and 04:30 in November at Studio D, Tokyo. No compression or artificial reverberation was applied to the master bus.
+          </p>
+
+          <p data-design-text-token="body-md" class="font-body text-body-md text-on-surface-variant text-pretty">
+            A single pair of Coles 4038 ribbon microphones captured both the dampened upright piano and the distant rain against the third-floor skylight.
+          </p>
+        </div>
+
+        <div class="border-t border-hairline-light pt-gutter-lg flex flex-col gap-gutter-md">
+          <span data-design-text-token="label-sm" class="font-label text-label-sm text-ink-muted uppercase">SESSION CREDITS</span>
+          <ul class="divide-y divide-hairline-light border-y border-hairline-light">
+            <li class="py-gutter-sm flex items-center justify-between">
+              <span data-design-text-token="label-sm" class="font-label text-label-sm text-ink-muted uppercase">PIANO &amp; TAPE</span>
+              <span data-design-text-token="body-md" class="font-body text-body-md text-on-paper-white">Kenji Takahashi</span>
+            </li>
+            <li class="py-gutter-sm flex items-center justify-between">
+              <span data-design-text-token="label-sm" class="font-label text-label-sm text-ink-muted uppercase">ENGINEER</span>
+              <span data-design-text-token="body-md" class="font-body text-body-md text-on-paper-white">Sora Watanabe</span>
+            </li>
+            <li class="py-gutter-sm flex items-center justify-between">
+              <span data-design-text-token="label-sm" class="font-label text-label-sm text-ink-muted uppercase">LACQUER CUT</span>
+              <span data-design-text-token="body-md" class="font-body text-body-md text-on-paper-white">JVC Mastering</span>
+            </li>
+            <li class="py-gutter-sm flex items-center justify-between">
+              <span data-design-text-token="label-sm" class="font-label text-label-sm text-ink-muted uppercase">SIGNAL</span>
+              <span data-design-text-token="label-sm" class="font-label text-label-sm text-on-paper-white tabular-nums">96 kHz / 24-BIT</span>
+            </li>
+          </ul>
+        </div>
+      </aside>
+    </main>
+  </div>
+
+  <script>
+    (function () {
+      var lines = document.querySelectorAll(".lyric-line");
+      var obiToggle = document.getElementById("obi-play-toggle");
+      var marker = document.getElementById("vermilion-marker");
+      var statusEn = document.getElementById("obi-status-en");
+      var statusJp = document.getElementById("obi-status-jp");
+      var isPlaying = true;
+
+      lines.forEach(function (btn) {
+        btn.addEventListener("click", function () {
+          lines.forEach(function (l) {
+            var isTarget = l === btn;
+            l.setAttribute("aria-current", isTarget ? "true" : "false");
+            var spans = l.querySelectorAll("span");
+            if (isTarget) {
+              l.className = "lyric-line text-left grid grid-cols-[64px_minmax(0,1fr)] items-center gap-gutter-md pl-gutter-md border-l-4 border-vermilion-red transition-colors duration-state-change";
+              spans[0].className = "font-label text-label-sm text-on-paper-white tabular-nums";
+              spans[1].className = "font-headline text-display-lg-mobile md:text-display-lg text-on-paper-white uppercase leading-none";
+            } else {
+              l.className = "lyric-line text-left grid grid-cols-[64px_minmax(0,1fr)] items-center gap-gutter-md pl-gutter-md border-l-4 border-transparent hover:border-hairline-light transition-colors duration-state-change";
+              spans[0].className = "font-label text-label-sm text-ink-muted tabular-nums";
+              spans[1].className = "font-headline text-headline-lg-mobile md:text-headline-lg text-ink-muted uppercase";
+            }
+          });
+        });
+      });
+
+      obiToggle.addEventListener("click", function () {
+        isPlaying = !isPlaying;
+        marker.classList.toggle("opacity-30", !isPlaying);
+        marker.classList.toggle("opacity-100", isPlaying);
+        statusEn.textContent = isPlaying ? "PLAYING" : "PAUSED";
+        statusJp.textContent = isPlaying ? "再生中" : "一時停止";
+      });
+    })();
+  </script>
+</body>
+</html>

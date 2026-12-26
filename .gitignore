@@ -1,0 +1,56 @@
+# Public release output (isolated GitHub release builds)
+public-release/
+
+# Swift / SwiftPM / Xcode build artifacts
+.build/
+build/
+DerivedData/
+*.app
+xcuserdata/
+*.xcuserstate
+*.xcworkspace/xcuserdata/
+*.xcodeproj/xcuserdata/
+*.swiftpm/xcode/package.xcworkspace/xcuserdata/
+*.dSYM/
+*.dSYM.zip
+
+# macOS metadata
+.DS_Store
+.AppleDouble
+.LSOverride
+._*
+
+# Generated iconset intermediate (regenerated from Resources/AppIcon-1024.png)
+Resources/AppIcon.iconset/
+
+# Local caches, Whisper models, and user media/artwork (never commit)
+/Caches/
+/Models/
+/WhisperKit/
+*.mlmodelc
+*.mlpackage
+*.safetensors
+*.bin
+*.gguf
+*.flac
+*.alac
+*.wav
+*.aiff
+*.mp3
+*.m4a
+*.aac
+*.lrc
+/CustomArtwork/
+/Lyrics/
+
+# Python
+__pycache__/
+*.pyc
+
+# Environment / secrets
+.env
+.env.*
+*.pem
+*.key
+*.p12
+*.mobileprovision

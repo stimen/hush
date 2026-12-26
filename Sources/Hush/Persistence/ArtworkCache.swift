@@ -1,0 +1,298 @@
+import AppKit
+import AVFoundation
+import CryptoKit
+import Foundation
+import ImageIO
+import Observation
+import UniformTypeIdentifiers
+
+public enum ArtworkSource: Hashable, Codable, Sendable {
+    case embeddedFLAC(URL)
+    case embeddedAVAsset(URL)
+    case imageFile(URL)
+}
+
+/// Two-level artwork cache:
+/// - Level 1: RAM `NSCache` keyed by `"\(artworkKey)_\(pixelSize)"` for synchronous 0 ms lookup.
+/// - Level 2: Disk thumbnail cache in `~/Library/Caches/Hush/Artwork/` decoded & downscaled off-main-actor.
+@Observable
+@MainActor
+public final class ArtworkCache {
+    public private(set) var revisionByKey: [String: Int] = [:]
+
+    @ObservationIgnored private let memoryCache = NSCache<NSString, NSImage>()
+    @ObservationIgnored private let diskDirectoryURL: URL
+    @ObservationIgnored private var sourcesByKey: [String: ArtworkSource] = [:]
+    @ObservationIgnored private var inFlightLoads: [String: Task<CGImage?, Never>] = [:]
+    @ObservationIgnored private var cachedPixelSizesByKey: [String: Set<Int>] = [:]
+
+    private static let standardPixelSizes: [Int] = [44, 120, 128, 240, 440, 512, 960]
+
+    public init(diskDirectoryURL: URL? = nil) {
+        if let diskDirectoryURL {
+            self.diskDirectoryURL = diskDirectoryURL
+        } else {
+            let cachesRoot = FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask).first
+                ?? URL(fileURLWithPath: NSTemporaryDirectory(), isDirectory: true)
+            self.diskDirectoryURL = cachesRoot
+                .appendingPathComponent("Hush", isDirectory: true)
+                .appendingPathComponent("Artwork", isDirectory: true)
+        }
+
+        memoryCache.countLimit = 400
+        memoryCache.totalCostLimit = 256 * 1024 * 1024
+    }
+
+    public func registerSource(_ source: ArtworkSource, forKey key: String) {
+        sourcesByKey[key] = source
+    }
+
+    public func registerSources(_ sources: [String: ArtworkSource]) {
+        for (key, source) in sources {
+            sourcesByKey[key] = source
+        }
+    }
+
+    public func source(forKey key: String) -> ArtworkSource? {
+        sourcesByKey[key]
+    }
+
+    public func hasSource(forKey key: String) -> Bool {
+        _ = revisionByKey[key]
+        return sourcesByKey[key] != nil
+    }
+
+    public func revision(forKey key: String) -> Int {
+        revisionByKey[key] ?? 0
+    }
+
+    public func allSources() -> [String: ArtworkSource] {
+        sourcesByKey
+    }
+
+    /// Atomically replaces (or clears) the artwork source for `key`, purges stale RAM & disk
+    /// thumbnails, and bumps `revisionByKey[key]` so every live view refreshes immediately.
+    public func invalidateAndUpdateSource(_ source: ArtworkSource?, forKey key: String) {
+        let prefix = "\(key)_"
+        for (cacheKey, task) in inFlightLoads where cacheKey.hasPrefix(prefix) {
+            task.cancel()
+            inFlightLoads[cacheKey] = nil
+        }
+
+        let sizesToPurge = Set(Self.standardPixelSizes).union(cachedPixelSizesByKey[key] ?? [])
+        cachedPixelSizesByKey[key] = nil
+
+        for size in sizesToPurge {
+            memoryCache.removeObject(forKey: Self.memoryKey(forKey: key, pixelSize: size))
+            let diskURL = Self.diskCacheURL(directory: diskDirectoryURL, key: key, pixelSize: size)
+            try? FileManager.default.removeItem(at: diskURL)
+        }
+
+        if let source {
+            sourcesByKey[key] = source
+        } else {
+            sourcesByKey.removeValue(forKey: key)
+        }
+
+        revisionByKey[key, default: 0] += 1
+    }
+
+    public func clearMemory() {
+        memoryCache.removeAllObjects()
+        cachedPixelSizesByKey.removeAll()
+    }
+
+    public func clearAll() {
+        inFlightLoads.values.forEach { $0.cancel() }
+        inFlightLoads.removeAll()
+        memoryCache.removeAllObjects()
+        cachedPixelSizesByKey.removeAll()
+        sourcesByKey.removeAll()
+        revisionByKey.removeAll()
+        let dir = diskDirectoryURL
+        Task.detached(priority: .utility) {
+            try? FileManager.default.removeItem(at: dir)
+        }
+    }
+
+    /// Synchronous 0 ms lookup in RAM cache.
+    public func cachedImage(forKey key: String, pixelSize: Int) -> NSImage? {
+        let clampedSize = max(1, pixelSize)
+        return memoryCache.object(forKey: Self.memoryKey(forKey: key, pixelSize: clampedSize))
+    }
+
+    /// Loads artwork from RAM (`wasFromMemory: true`) or decodes/downscales from disk cache or source off-main-actor (`wasFromMemory: false`).
+    public func loadImage(forKey key: String, pixelSize: Int) async -> (image: NSImage?, wasFromMemory: Bool) {
+        let clampedSize = max(1, pixelSize)
+        let cacheKey = Self.memoryKey(forKey: key, pixelSize: clampedSize)
+        let cacheKeyString = cacheKey as String
+
+        if let memImage = memoryCache.object(forKey: cacheKey) {
+            return (memImage, true)
+        }
+
+        if let existingTask = inFlightLoads[cacheKeyString] {
+            let cgImage = await existingTask.value
+            if let cgImage {
+                let nsImage = Self.makeNSImage(from: cgImage)
+                memoryCache.setObject(nsImage, forKey: cacheKey, cost: Self.estimatedCost(for: cgImage))
+                cachedPixelSizesByKey[key, default: []].insert(clampedSize)
+                return (nsImage, false)
+            }
+            return (nil, false)
+        }
+
+        let source = sourcesByKey[key]
+        let diskURL = Self.diskCacheURL(directory: diskDirectoryURL, key: key, pixelSize: clampedSize)
+
+        let task = Task.detached(priority: .userInitiated) { () -> CGImage? in
+            await Self.decodeAndCacheThumbnail(
+                source: source,
+                diskURL: diskURL,
+                pixelSize: clampedSize
+            )
+        }
+        inFlightLoads[cacheKeyString] = task
+
+        let cgImage = await task.value
+        inFlightLoads[cacheKeyString] = nil
+
+        guard !Task.isCancelled, let cgImage else {
+            return (nil, false)
+        }
+
+        // Re-check in case another caller populated RAM while awaiting.
+        if let memImage = memoryCache.object(forKey: cacheKey) {
+            return (memImage, false)
+        }
+
+        let nsImage = Self.makeNSImage(from: cgImage)
+        memoryCache.setObject(nsImage, forKey: cacheKey, cost: Self.estimatedCost(for: cgImage))
+        cachedPixelSizesByKey[key, default: []].insert(clampedSize)
+        return (nsImage, false)
+    }
+
+    // MARK: - Helpers
+
+    private static func memoryKey(forKey key: String, pixelSize: Int) -> NSString {
+        "\(key)_\(pixelSize)" as NSString
+    }
+
+    private static func makeNSImage(from cgImage: CGImage) -> NSImage {
+        NSImage(cgImage: cgImage, size: NSSize(width: cgImage.width, height: cgImage.height))
+    }
+
+    private static func estimatedCost(for cgImage: CGImage) -> Int {
+        cgImage.bytesPerRow * cgImage.height
+    }
+
+    private static func diskCacheURL(directory: URL, key: String, pixelSize: Int) -> URL {
+        let digest = SHA256.hash(data: Data(key.utf8))
+        let hex = digest.map { String(format: "%02x", $0) }.joined()
+        return directory.appendingPathComponent("\(hex)_\(pixelSize).img", isDirectory: false)
+    }
+
+    private static func decodeAndCacheThumbnail(
+        source: ArtworkSource?,
+        diskURL: URL,
+        pixelSize: Int
+    ) async -> CGImage? {
+        if Task.isCancelled { return nil }
+
+        // 1. Check disk thumbnail cache first.
+        if let diskData = try? Data(contentsOf: diskURL),
+           let diskImage = decodeFullImage(from: diskData)
+        {
+            return diskImage
+        }
+
+        guard let source else { return nil }
+        if Task.isCancelled { return nil }
+
+        // 2. Load raw artwork bytes from source.
+        guard let rawData = await loadRawArtworkData(from: source), !rawData.isEmpty else {
+            return nil
+        }
+        if Task.isCancelled { return nil }
+
+        // 3. Downscale using ImageIO thumbnail generation.
+        guard let thumbnail = createThumbnail(from: rawData, maxPixelSize: pixelSize) else {
+            return nil
+        }
+        if Task.isCancelled { return nil }
+
+        // 4. Persist thumbnail to disk cache.
+        saveThumbnailToDisk(thumbnail, at: diskURL)
+        return thumbnail
+    }
+
+    private static func loadRawArtworkData(from source: ArtworkSource) async -> Data? {
+        switch source {
+        case .embeddedFLAC(let url):
+            return FLACMetadataParser.extractPictureData(from: url)
+        case .imageFile(let url):
+            return try? Data(contentsOf: url, options: [.mappedIfSafe])
+        case .embeddedAVAsset(let url):
+            let asset = AVURLAsset(url: url)
+            guard let metadata = try? await asset.load(.commonMetadata) else {
+                return nil
+            }
+            for item in metadata where item.commonKey == .commonKeyArtwork {
+                if let data = try? await item.load(.dataValue), !data.isEmpty {
+                    return data
+                }
+            }
+            return nil
+        }
+    }
+
+    private static func decodeFullImage(from data: Data) -> CGImage? {
+        guard let imageSource = CGImageSourceCreateWithData(data as CFData, nil) else {
+            return nil
+        }
+        let options: [CFString: Any] = [
+            kCGImageSourceShouldCache: true,
+            kCGImageSourceShouldCacheImmediately: true
+        ]
+        return CGImageSourceCreateImageAtIndex(imageSource, 0, options as CFDictionary)
+    }
+
+    private static func createThumbnail(from data: Data, maxPixelSize: Int) -> CGImage? {
+        guard let imageSource = CGImageSourceCreateWithData(data as CFData, nil) else {
+            return nil
+        }
+        let options: [CFString: Any] = [
+            kCGImageSourceCreateThumbnailFromImageAlways: true,
+            kCGImageSourceShouldCacheImmediately: true,
+            kCGImageSourceCreateThumbnailWithTransform: true,
+            kCGImageSourceThumbnailMaxPixelSize: maxPixelSize
+        ]
+        if let thumb = CGImageSourceCreateThumbnailAtIndex(imageSource, 0, options as CFDictionary) {
+            return thumb
+        }
+        return decodeFullImage(from: data)
+    }
+
+    private static func saveThumbnailToDisk(_ image: CGImage, at url: URL) {
+        let directory = url.deletingLastPathComponent()
+        try? FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+
+        let alpha = image.alphaInfo
+        let hasAlpha = alpha == .first || alpha == .last || alpha == .premultipliedFirst || alpha == .premultipliedLast
+        let typeIdentifier = (hasAlpha ? UTType.png : UTType.jpeg).identifier as CFString
+
+        let output = NSMutableData()
+        guard let destination = CGImageDestinationCreateWithData(output, typeIdentifier, 1, nil) else {
+            return
+        }
+        let properties: [CFString: Any] = hasAlpha
+            ? [:]
+            : [kCGImageDestinationLossyCompressionQuality: 0.88]
+        CGImageDestinationAddImage(destination, image, properties as CFDictionary)
+
+        guard CGImageDestinationFinalize(destination) else {
+            return
+        }
+        try? (output as Data).write(to: url, options: .atomic)
+    }
+}

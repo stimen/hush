@@ -1,0 +1,237 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Focus / Now Playing — Hush</title>
+  <script src="https://cdn.tailwindcss.com?plugins=forms,container-queries"></script>
+  <script id="tailwind-config" src="../../tailwind.config.js"></script>
+  <link href="https://fonts.googleapis.com/css2?family=Barlow+Condensed:wght@600;700&display=swap" rel="stylesheet">
+  <link href="https://fonts.googleapis.com/css2?family=Commissioner:wght@400;600&display=swap" rel="stylesheet">
+  <link href="https://fonts.googleapis.com/css2?family=Reddit+Mono:wght@500&display=swap" rel="stylesheet">
+  <link href="https://fonts.googleapis.com/css2?family=Noto+Sans+JP:wght@400;500;700&display=swap" rel="stylesheet">
+  <link href="https://fonts.googleapis.com/css2?family=Material+Symbols+Outlined:wght,FILL@100..700,0..1&display=block" rel="stylesheet">
+  <style>
+    .material-symbols-outlined { display: inline-block; width: 1em; height: 1em; line-height: 1 !important; box-sizing: content-box; overflow: hidden; white-space: nowrap; direction: ltr; vertical-align: middle; }
+    [hidden] { display: none !important; }
+    .writing-vertical-rl { writing-mode: vertical-rl; text-orientation: mixed; }
+    .font-jp { font-family: "Noto Sans JP", "Commissioner", sans-serif; }
+  </style>
+</head>
+<body class="bg-paper-white text-on-paper-white antialiased selection:bg-matte-black selection:text-on-matte-black">
+
+  <div class="min-h-screen w-full grid grid-cols-1 md:grid-cols-[88px_minmax(0,1fr)] bg-paper-white">
+
+    <!-- LEFT EDGE: VERTICAL JAPANESE OBI-STRIP -->
+    <aside
+      aria-label="Japanese Obi Strip"
+      class="bg-matte-black text-on-matte-black border-b md:border-b-0 md:border-r border-hairline-dark flex md:flex-col justify-between items-center py-gutter-md px-gutter-md md:py-gutter-xl md:px-0 min-h-0 md:min-h-screen"
+    >
+      <div class="flex md:flex-col items-center gap-gutter-md">
+        <button
+          id="obi-play-toggle"
+          type="button"
+          aria-label="Toggle playback status"
+          class="flex md:flex-col items-center gap-gutter-sm focus-visible:outline focus-visible:outline-2 focus-visible:outline-vermilion-red p-gutter-xs rounded-none"
+        >
+          <span
+            id="vermilion-marker"
+            data-component-id="badge-dot"
+            data-component-type="badge"
+            data-component-variant="dot"
+            role="status"
+            aria-label="Playing"
+            class="inline-block w-3 h-3 bg-vermilion-red rounded-none transition-opacity duration-state-change"
+          ></span>
+          <span id="obi-status-en" data-design-text-token="label-sm" class="font-label text-label-sm text-on-matte-black uppercase tracking-widest md:writing-vertical-rl">PLAYING</span>
+          <span id="obi-status-jp" data-design-text-token="label-sm" class="font-jp font-label text-label-sm text-ink-on-dark-muted md:writing-vertical-rl">再生中</span>
+        </button>
+      </div>
+
+      <div class="flex md:flex-col items-center gap-gutter-sm my-0 md:my-gutter-lg">
+        <span data-design-text-token="label-sm" class="hidden md:inline-block font-jp font-label text-label-sm text-ink-on-dark-muted writing-vertical-rl mb-gutter-sm">再生中楽曲</span>
+        <span data-design-text-token="label-md" class="font-label text-label-md text-on-matte-black tabular-nums px-gutter-sm py-gutter-xs border border-on-matte-black bg-hairline-dark rounded-none">01</span>
+      </div>
+
+      <div class="flex md:flex-col items-center gap-gutter-sm border-l md:border-l-0 md:border-t border-hairline-dark pl-gutter-md md:pl-0 md:pt-gutter-lg">
+        <span data-design-text-token="label-sm" class="font-label text-label-sm text-on-matte-black uppercase tabular-nums md:writing-vertical-rl">DAC 96 kHz</span>
+        <span data-design-text-token="label-sm" class="hidden md:inline-block font-jp font-label text-label-sm text-ink-on-dark-muted writing-vertical-rl">24BIT PCM · 東京録音</span>
+      </div>
+    </aside>
+
+    <!-- MAIN FOCUS SPLIT LAYOUT + BOTTOM PRECISION RULER SCRUBBER -->
+    <main class="flex flex-col justify-between min-w-0 min-h-screen">
+
+      <!-- Upper Full-Height Split: Compact Left Metadata Column + Oversized Edge-to-Edge Artwork -->
+      <div class="flex-1 grid grid-cols-1 lg:grid-cols-[360px_minmax(0,1fr)] border-b border-matte-black">
+
+        <!-- Compact Left Metadata Column -->
+        <section aria-label="Track Metadata" class="p-gutter-lg md:p-page-margin flex flex-col justify-between border-b lg:border-b-0 lg:border-r border-hairline-light">
+          <div class="flex flex-col gap-gutter-lg">
+            <div class="flex items-center justify-between border-b border-hairline-light pb-gutter-sm">
+              <span data-design-text-token="label-sm" class="px-gutter-sm py-gutter-xs bg-matte-black text-on-matte-black font-label text-label-sm uppercase tabular-nums rounded-none">HSH-004</span>
+              <span data-design-text-token="label-sm" class="font-label text-label-sm text-ink-muted uppercase tabular-nums">SIDE A · TRACK 01</span>
+            </div>
+
+            <div class="flex flex-col gap-gutter-sm pt-gutter-md">
+              <h1 data-design-text-token="display-lg" class="font-headline text-display-lg-mobile md:text-display-lg text-on-paper-white uppercase tracking-tight leading-none">
+                STILLNESS BEFORE RAIN
+              </h1>
+              <h2 data-design-text-token="headline-md" class="font-headline text-headline-md text-ink-muted uppercase">
+                KENJI TAKAHASHI — HUSH
+              </h2>
+            </div>
+
+            <p data-design-text-token="body-md" class="font-body text-body-md text-on-surface-variant text-pretty">
+              Felt piano, close-miked ribbon pair, and unedited Studio D room air captured to half-inch tape.
+            </p>
+          </div>
+
+          <!-- Technical Signal Path Readout -->
+          <div class="pt-gutter-lg border-t border-hairline-light flex flex-col gap-gutter-sm mt-gutter-lg">
+            <div class="flex items-center justify-between">
+              <span data-design-text-token="label-sm" class="font-label text-label-sm text-ink-muted uppercase">SIGNAL PATH</span>
+              <span data-design-text-token="label-sm" class="font-label text-label-sm text-on-paper-white uppercase tabular-nums">DAWN PRO2 · 96 kHz</span>
+            </div>
+            <div class="flex items-center justify-between">
+              <span data-design-text-token="label-sm" class="font-label text-label-sm text-ink-muted uppercase">BIT DEPTH</span>
+              <span data-design-text-token="label-sm" class="font-label text-label-sm text-on-paper-white uppercase tabular-nums">24-BIT LINEAR PCM</span>
+            </div>
+            <div class="flex items-center justify-between">
+              <span data-design-text-token="label-sm" class="font-label text-label-sm text-ink-muted uppercase">PRESSING</span>
+              <span data-design-text-token="label-sm" class="font-label text-label-sm text-on-paper-white uppercase tabular-nums">33⅓ RPM · STEREO</span>
+            </div>
+          </div>
+        </section>
+
+        <!-- Oversized Edge-to-Edge Album Artwork -->
+        <section aria-label="Album Artwork" class="bg-matte-black relative overflow-hidden min-h-[360px] lg:min-h-0">
+          <img
+            src="../../images/hush_cover.jpg"
+            alt="Hush editorial vinyl cover artwork"
+            class="w-full h-full object-cover block rounded-none"
+          >
+        </section>
+      </div>
+
+      <!-- Bottom Full-Width Precision Horizontal Ruler Scrubber & Flat Rectangular Transport -->
+      <footer class="bg-paper-white p-gutter-lg md:px-page-margin md:py-gutter-xl flex flex-col gap-gutter-lg">
+
+        <!-- Precision Horizontal Ruler Scrubber with Tick Marks -->
+        <div class="flex flex-col gap-gutter-xs">
+          <div class="flex items-center justify-between">
+            <span id="elapsed-time" data-design-text-token="label-lg" class="font-label text-label-lg text-on-paper-white tabular-nums">01:42</span>
+            <span data-design-text-token="label-sm" class="font-label text-label-sm text-ink-muted uppercase tabular-nums">RULER SCRUBBER · 258 SEC</span>
+            <span data-design-text-token="label-lg" class="font-label text-label-lg text-ink-muted tabular-nums">04:18</span>
+          </div>
+
+          <div
+            id="ruler-track"
+            role="slider"
+            tabindex="0"
+            aria-label="Track position"
+            aria-valuemin="0"
+            aria-valuemax="258"
+            aria-valuenow="102"
+            class="relative w-full h-10 border-y border-matte-black bg-paper-white cursor-pointer select-none flex items-end overflow-hidden rounded-none"
+          >
+            <!-- Elapsed fill -->
+            <div id="ruler-fill" class="absolute inset-y-0 left-0 bg-paper-surface-dim pointer-events-none" style="width: 39.5%;"></div>
+
+            <!-- Tick Marks (40 evenly spaced vertical ticks) -->
+            <div class="relative z-10 w-full h-full flex items-end justify-between px-gutter-xs pointer-events-none">
+              <span class="w-px h-5 bg-matte-black"></span><span class="w-px h-2 bg-ink-muted"></span><span class="w-px h-2 bg-ink-muted"></span><span class="w-px h-2 bg-ink-muted"></span><span class="w-px h-4 bg-matte-black"></span>
+              <span class="w-px h-2 bg-ink-muted"></span><span class="w-px h-2 bg-ink-muted"></span><span class="w-px h-2 bg-ink-muted"></span><span class="w-px h-4 bg-matte-black"></span>
+              <span class="w-px h-2 bg-ink-muted"></span><span class="w-px h-2 bg-ink-muted"></span><span class="w-px h-2 bg-ink-muted"></span><span class="w-px h-5 bg-matte-black"></span>
+              <span class="w-px h-2 bg-ink-muted"></span><span class="w-px h-2 bg-ink-muted"></span><span class="w-px h-2 bg-ink-muted"></span><span class="w-px h-4 bg-matte-black"></span>
+              <span class="w-px h-2 bg-ink-muted"></span><span class="w-px h-2 bg-ink-muted"></span><span class="w-px h-2 bg-ink-muted"></span><span class="w-px h-5 bg-matte-black"></span>
+              <span class="w-px h-2 bg-ink-muted"></span><span class="w-px h-2 bg-ink-muted"></span><span class="w-px h-2 bg-ink-muted"></span><span class="w-px h-4 bg-matte-black"></span>
+              <span class="w-px h-2 bg-ink-muted"></span><span class="w-px h-2 bg-ink-muted"></span><span class="w-px h-2 bg-ink-muted"></span><span class="w-px h-4 bg-matte-black"></span>
+              <span class="w-px h-2 bg-ink-muted"></span><span class="w-px h-2 bg-ink-muted"></span><span class="w-px h-2 bg-ink-muted"></span><span class="w-px h-5 bg-matte-black"></span>
+            </div>
+
+            <!-- Vermilion Playhead Needle -->
+            <div id="ruler-needle" class="absolute inset-y-0 w-0.5 bg-vermilion-red z-20 pointer-events-none" style="left: 39.5%;"></div>
+          </div>
+        </div>
+
+        <!-- Flat Rectangular Transport Controls & Signal Path -->
+        <div class="flex flex-wrap items-center justify-between gap-gutter-md">
+          <div class="flex items-center gap-gutter-xs">
+            <button type="button" aria-label="Previous track" class="h-11 px-gutter-md border border-matte-black bg-paper-white text-on-paper-white font-label text-label-md uppercase rounded-none hover:bg-matte-black hover:text-on-matte-black transition-colors duration-state-change">
+              <span data-design-text-token="label-md">PREV</span>
+            </button>
+            <button id="main-play-btn" type="button" class="h-11 px-gutter-xl bg-matte-black text-on-matte-black border border-matte-black font-label text-label-md uppercase rounded-none hover:bg-secondary transition-colors duration-state-change flex items-center gap-gutter-sm">
+              <span id="main-play-icon" class="material-symbols-outlined" aria-hidden="true">pause</span>
+              <span id="main-play-label" data-design-text-token="label-md">PAUSE</span>
+            </button>
+            <button type="button" aria-label="Next track" class="h-11 px-gutter-md border border-matte-black bg-paper-white text-on-paper-white font-label text-label-md uppercase rounded-none hover:bg-matte-black hover:text-on-matte-black transition-colors duration-state-change">
+              <span data-design-text-token="label-md">NEXT</span>
+            </button>
+          </div>
+
+          <div class="flex items-center gap-gutter-md border border-hairline-light px-gutter-md py-gutter-sm rounded-none">
+            <span data-design-text-token="label-sm" class="font-label text-label-sm text-ink-muted uppercase">DAC</span>
+            <span data-design-text-token="label-md" class="font-label text-label-md text-on-paper-white uppercase tabular-nums">DAWN PRO2 · 96 kHz</span>
+          </div>
+        </div>
+      </footer>
+    </main>
+  </div>
+
+  <script>
+    (function () {
+      var totalSec = 258;
+      var currentSec = 102;
+      var isPlaying = true;
+
+      var rulerTrack = document.getElementById("ruler-track");
+      var rulerFill = document.getElementById("ruler-fill");
+      var rulerNeedle = document.getElementById("ruler-needle");
+      var elapsedEl = document.getElementById("elapsed-time");
+
+      var obiToggle = document.getElementById("obi-play-toggle");
+      var marker = document.getElementById("vermilion-marker");
+      var statusEn = document.getElementById("obi-status-en");
+      var statusJp = document.getElementById("obi-status-jp");
+      var mainPlayBtn = document.getElementById("main-play-btn");
+      var mainPlayIcon = document.getElementById("main-play-icon");
+      var mainPlayLabel = document.getElementById("main-play-label");
+
+      function fmt(sec) {
+        var m = Math.floor(sec / 60);
+        var s = sec % 60;
+        return (m < 10 ? "0" + m : m) + ":" + (s < 10 ? "0" + s : s);
+      }
+
+      function updateRuler(pct) {
+        pct = Math.max(0, Math.min(1, pct));
+        currentSec = Math.round(pct * totalSec);
+        var pStr = (pct * 100).toFixed(1) + "%";
+        rulerFill.style.width = pStr;
+        rulerNeedle.style.left = pStr;
+        elapsedEl.textContent = fmt(currentSec);
+        rulerTrack.setAttribute("aria-valuenow", String(currentSec));
+      }
+
+      rulerTrack.addEventListener("click", function (e) {
+        var rect = rulerTrack.getBoundingClientRect();
+        updateRuler((e.clientX - rect.left) / rect.width);
+      });
+
+      function togglePlay() {
+        isPlaying = !isPlaying;
+        marker.classList.toggle("opacity-30", !isPlaying);
+        marker.classList.toggle("opacity-100", isPlaying);
+        statusEn.textContent = isPlaying ? "PLAYING" : "PAUSED";
+        statusJp.textContent = isPlaying ? "再生中" : "一時停止";
+        mainPlayIcon.textContent = isPlaying ? "pause" : "play_arrow";
+        mainPlayLabel.textContent = isPlaying ? "PAUSE" : "PLAY";
+      }
+
+      obiToggle.addEventListener("click", togglePlay);
+      mainPlayBtn.addEventListener("click", togglePlay);
+    })();
+  </script>
+</body>
+</html>

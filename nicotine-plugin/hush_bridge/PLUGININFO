@@ -1,0 +1,4 @@
+Version = "0.1.0"
+Authors = ["Hush"]
+Name = "Hush Bridge"
+Description = "Local Unix-socket JSON bridge allowing Hush to search and download via Nicotine+."

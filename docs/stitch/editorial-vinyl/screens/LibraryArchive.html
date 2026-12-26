@@ -1,0 +1,332 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Library / Archive — Hush</title>
+  <script src="https://cdn.tailwindcss.com?plugins=forms,container-queries"></script>
+  <script id="tailwind-config" src="../../tailwind.config.js"></script>
+  <link href="https://fonts.googleapis.com/css2?family=Barlow+Condensed:wght@600;700&display=swap" rel="stylesheet">
+  <link href="https://fonts.googleapis.com/css2?family=Commissioner:wght@400;600&display=swap" rel="stylesheet">
+  <link href="https://fonts.googleapis.com/css2?family=Reddit+Mono:wght@500&display=swap" rel="stylesheet">
+  <link href="https://fonts.googleapis.com/css2?family=Noto+Sans+JP:wght@400;500;700&display=swap" rel="stylesheet">
+  <link href="https://fonts.googleapis.com/css2?family=Material+Symbols+Outlined:wght,FILL@100..700,0..1&display=block" rel="stylesheet">
+  <style>
+    .material-symbols-outlined { display: inline-block; width: 1em; height: 1em; line-height: 1 !important; box-sizing: content-box; overflow: hidden; white-space: nowrap; direction: ltr; vertical-align: middle; }
+    [hidden] { display: none !important; }
+    .writing-vertical-rl { writing-mode: vertical-rl; text-orientation: mixed; }
+    .font-jp { font-family: "Noto Sans JP", "Commissioner", sans-serif; }
+  </style>
+</head>
+<body class="bg-paper-white text-on-paper-white antialiased selection:bg-matte-black selection:text-on-matte-black">
+
+  <div class="min-h-screen w-full grid grid-cols-1 md:grid-cols-[88px_minmax(0,1fr)] bg-paper-white">
+
+    <!-- LEFT EDGE: VERTICAL JAPANESE OBI-STRIP WITH LIVE MINI-PLAYER -->
+    <aside
+      aria-label="Japanese Obi Strip"
+      class="bg-matte-black text-on-matte-black border-b md:border-b-0 md:border-r border-hairline-dark flex md:flex-col justify-between items-center py-gutter-md px-gutter-md md:py-gutter-xl md:px-0 min-h-0 md:min-h-screen"
+    >
+      <!-- Top: Live Mini-Player Status -->
+      <div class="flex md:flex-col items-center gap-gutter-md">
+        <button
+          id="obi-play-toggle"
+          type="button"
+          aria-label="Toggle live mini-player"
+          class="flex md:flex-col items-center gap-gutter-sm focus-visible:outline focus-visible:outline-2 focus-visible:outline-vermilion-red p-gutter-xs rounded-none"
+        >
+          <span
+            id="vermilion-marker"
+            data-component-id="badge-dot"
+            data-component-type="badge"
+            data-component-variant="dot"
+            role="status"
+            aria-label="Playing"
+            class="inline-block w-3 h-3 bg-vermilion-red rounded-none transition-opacity duration-state-change"
+          ></span>
+          <span id="obi-status-en" data-design-text-token="label-sm" class="font-label text-label-sm text-on-matte-black uppercase tracking-widest md:writing-vertical-rl">PLAYING</span>
+          <span id="obi-status-jp" data-design-text-token="label-sm" class="font-jp font-label text-label-sm text-ink-on-dark-muted md:writing-vertical-rl">再生中</span>
+        </button>
+      </div>
+
+      <!-- Middle: Live Mini-Player Track & Thumbnail -->
+      <div class="flex md:flex-col items-center gap-gutter-md my-0 md:my-gutter-lg">
+        <div class="w-10 h-10 border border-hairline-dark overflow-hidden rounded-none">
+          <img id="mini-cover" src="../../images/hush_cover.jpg" alt="Now playing cover" class="w-full h-full object-cover block rounded-none">
+        </div>
+        <div class="flex md:flex-col items-center gap-gutter-xs">
+          <span id="mini-cat" data-design-text-token="label-sm" class="font-label text-label-sm text-on-matte-black uppercase tabular-nums md:writing-vertical-rl">HSH-004</span>
+          <span id="mini-track" data-design-text-token="label-sm" class="hidden md:inline-block font-label text-label-sm text-ink-on-dark-muted uppercase md:writing-vertical-rl">01 · STILLNESS</span>
+        </div>
+      </div>
+
+      <!-- Bottom: DAC Sample Rate -->
+      <div class="flex md:flex-col items-center gap-gutter-sm border-l md:border-l-0 md:border-t border-hairline-dark pl-gutter-md md:pl-0 md:pt-gutter-lg">
+        <span data-design-text-token="label-sm" class="font-label text-label-sm text-on-matte-black uppercase tabular-nums md:writing-vertical-rl">DAC 96 kHz</span>
+        <span data-design-text-token="label-sm" class="hidden md:inline-block font-jp font-label text-label-sm text-ink-on-dark-muted writing-vertical-rl">24BIT PCM · 東京録音</span>
+      </div>
+    </aside>
+
+    <!-- MAIN ARCHIVE CONTENT -->
+    <main class="flex flex-col justify-between p-gutter-lg md:p-page-margin min-w-0">
+
+      <!-- Minimal Top Index Bar: Title, Genre Filters, and Search -->
+      <header class="flex flex-col gap-gutter-lg border-b border-matte-black pb-gutter-lg">
+        <div class="flex flex-wrap items-center justify-between gap-gutter-md">
+          <div class="flex items-baseline gap-gutter-md">
+            <h1 data-design-text-token="display-lg" class="font-headline text-display-lg-mobile md:text-display-lg text-on-paper-white uppercase tracking-tight leading-none">
+              ARCHIVE
+            </h1>
+            <span data-design-text-token="label-md" class="font-label text-label-md text-ink-muted uppercase tabular-nums">
+              06 PRESSINGS · TOKYO VAULT
+            </span>
+          </div>
+
+          <div class="flex items-center gap-gutter-sm">
+            <span data-design-text-token="label-sm" class="font-label text-label-sm text-ink-muted uppercase">SIGNAL</span>
+            <span data-design-text-token="label-sm" class="font-label text-label-sm text-on-paper-white uppercase tabular-nums">96 kHz / 24-BIT</span>
+          </div>
+        </div>
+
+        <!-- Genre Filters & Search Bar -->
+        <div class="flex flex-wrap items-center justify-between gap-gutter-md pt-gutter-sm border-t border-hairline-light">
+          <nav aria-label="Genre filters" class="flex flex-wrap items-center gap-gutter-xs">
+            <button type="button" data-genre="all" aria-pressed="true" class="genre-btn px-gutter-md py-gutter-xs bg-matte-black text-on-matte-black border border-matte-black font-label text-label-sm uppercase rounded-none transition-colors duration-state-change">
+              <span data-design-text-token="label-sm">ALL (06)</span>
+            </button>
+            <button type="button" data-genre="piano" aria-pressed="false" class="genre-btn px-gutter-md py-gutter-xs bg-paper-white text-on-paper-white border border-hairline-light hover:border-matte-black font-label text-label-sm uppercase rounded-none transition-colors duration-state-change">
+              <span data-design-text-token="label-sm">FELT PIANO</span>
+            </button>
+            <button type="button" data-genre="ambient" aria-pressed="false" class="genre-btn px-gutter-md py-gutter-xs bg-paper-white text-on-paper-white border border-hairline-light hover:border-matte-black font-label text-label-sm uppercase rounded-none transition-colors duration-state-change">
+              <span data-design-text-token="label-sm">AMBIENT / TAPE</span>
+            </button>
+            <button type="button" data-genre="field" aria-pressed="false" class="genre-btn px-gutter-md py-gutter-xs bg-paper-white text-on-paper-white border border-hairline-light hover:border-matte-black font-label text-label-sm uppercase rounded-none transition-colors duration-state-change">
+              <span data-design-text-token="label-sm">FIELD RECORDING</span>
+            </button>
+          </nav>
+
+          <!-- Flat Search Input -->
+          <div class="flex items-center border border-hairline-light focus-within:border-matte-black bg-paper-white px-gutter-sm py-gutter-xs w-full sm:w-72 rounded-none">
+            <span class="material-symbols-outlined text-ink-muted mr-gutter-sm" aria-hidden="true">search</span>
+            <input
+              id="archive-search"
+              type="search"
+              placeholder="CAT. NO. OR TITLE..."
+              aria-label="Search vinyl archive"
+              class="w-full bg-transparent border-0 p-0 font-label text-label-sm text-on-paper-white placeholder:text-ink-muted focus:ring-0 uppercase rounded-none"
+            >
+          </div>
+        </div>
+      </header>
+
+      <!-- Catalog Grid of Vinyl Sleeves -->
+      <section aria-label="Vinyl Catalog" class="py-gutter-xl flex-1">
+        <div id="catalog-grid" class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 border-t border-l border-hairline-light">
+
+          <!-- Sleeve 1 (Active) -->
+          <article data-genre="piano" data-title="HUSH KENJI TAKAHASHI HSH-004" class="sleeve-card border-r border-b border-hairline-light p-gutter-lg flex flex-col justify-between gap-gutter-md bg-paper-surface-dim">
+            <div class="flex items-center justify-between gap-gutter-sm">
+              <span data-design-text-token="label-sm" class="font-label text-label-sm text-on-paper-white uppercase tabular-nums">CAT. NO. HSH-004</span>
+              <span data-design-text-token="label-sm" class="px-gutter-xs py-gutter-xs bg-matte-black text-on-matte-black font-label text-label-sm uppercase tabular-nums rounded-none">24/96</span>
+            </div>
+            <div class="w-full aspect-square bg-matte-black overflow-hidden rounded-none">
+              <img src="../../images/hush_cover.jpg" alt="Hush — Kenji Takahashi" class="w-full h-full object-cover block rounded-none">
+            </div>
+            <div class="flex flex-col gap-gutter-xs pt-gutter-xs border-t border-hairline-light">
+              <div class="flex items-center justify-between gap-gutter-sm">
+                <h2 data-design-text-token="headline-md" class="font-headline text-headline-md text-on-paper-white uppercase">HUSH</h2>
+                <span data-design-text-token="label-sm" class="px-gutter-xs py-gutter-xs bg-vermilion-red text-on-vermilion-red font-label text-label-sm uppercase rounded-none">ACTIVE</span>
+              </div>
+              <p data-design-text-token="body-md" class="font-body text-body-md text-on-surface-variant">Kenji Takahashi — Quietude Studies</p>
+              <div class="flex items-center justify-between pt-gutter-sm">
+                <span data-design-text-token="label-sm" class="font-label text-label-sm text-ink-muted uppercase tabular-nums">180G · 33⅓ RPM</span>
+                <button type="button" data-cat="HSH-004" data-track="01 · STILLNESS" data-img="../../images/hush_cover.jpg" class="play-sleeve-btn px-gutter-sm py-gutter-xs bg-matte-black text-on-matte-black font-label text-label-sm uppercase rounded-none hover:bg-secondary">
+                  <span data-design-text-token="label-sm">PLAYING</span>
+                </button>
+              </div>
+            </div>
+          </article>
+
+          <!-- Sleeve 2 -->
+          <article data-genre="ambient" data-title="NOCTURNE IN MONO HARUKA SATO HSH-003" class="sleeve-card border-r border-b border-hairline-light p-gutter-lg flex flex-col justify-between gap-gutter-md bg-paper-white">
+            <div class="flex items-center justify-between gap-gutter-sm">
+              <span data-design-text-token="label-sm" class="font-label text-label-sm text-ink-muted uppercase tabular-nums">CAT. NO. HSH-003</span>
+              <span data-design-text-token="label-sm" class="px-gutter-xs py-gutter-xs border border-matte-black text-on-paper-white font-label text-label-sm uppercase tabular-nums rounded-none">24/96</span>
+            </div>
+            <div class="w-full aspect-square bg-matte-black overflow-hidden rounded-none">
+              <img src="../../images/cover_nocturne.jpg" alt="Nocturne in Mono — Haruka Sato" class="w-full h-full object-cover block rounded-none">
+            </div>
+            <div class="flex flex-col gap-gutter-xs pt-gutter-xs border-t border-hairline-light">
+              <h2 data-design-text-token="headline-md" class="font-headline text-headline-md text-on-paper-white uppercase">NOCTURNE IN MONO</h2>
+              <p data-design-text-token="body-md" class="font-body text-body-md text-on-surface-variant">Haruka Sato — Room Tones</p>
+              <div class="flex items-center justify-between pt-gutter-sm">
+                <span data-design-text-token="label-sm" class="font-label text-label-sm text-ink-muted uppercase tabular-nums">180G · 45 RPM</span>
+                <button type="button" data-cat="HSH-003" data-track="01 · BLINDS" data-img="../../images/cover_nocturne.jpg" class="play-sleeve-btn px-gutter-sm py-gutter-xs border border-matte-black text-on-paper-white font-label text-label-sm uppercase rounded-none hover:bg-matte-black hover:text-on-matte-black">
+                  <span data-design-text-token="label-sm">CUE SLEEVE</span>
+                </button>
+              </div>
+            </div>
+          </article>
+
+          <!-- Sleeve 3 -->
+          <article data-genre="field" data-title="SHIBUYA WET SLATE RYOJI NAKAMURA HSH-002" class="sleeve-card border-r border-b border-hairline-light p-gutter-lg flex flex-col justify-between gap-gutter-md bg-paper-white">
+            <div class="flex items-center justify-between gap-gutter-sm">
+              <span data-design-text-token="label-sm" class="font-label text-label-sm text-ink-muted uppercase tabular-nums">CAT. NO. HSH-002</span>
+              <span data-design-text-token="label-sm" class="px-gutter-xs py-gutter-xs border border-hairline-light text-ink-muted font-label text-label-sm uppercase tabular-nums rounded-none">16/44.1</span>
+            </div>
+            <div class="w-full aspect-square bg-matte-black overflow-hidden rounded-none">
+              <img src="../../images/cover_shibuya.jpg" alt="Shibuya Wet Slate — Ryoji Nakamura" class="w-full h-full object-cover block rounded-none">
+            </div>
+            <div class="flex flex-col gap-gutter-xs pt-gutter-xs border-t border-hairline-light">
+              <h2 data-design-text-token="headline-md" class="font-headline text-headline-md text-on-paper-white uppercase">SHIBUYA WET SLATE</h2>
+              <p data-design-text-token="body-md" class="font-body text-body-md text-on-surface-variant">Ryoji Nakamura — Rain &amp; Concrete</p>
+              <div class="flex items-center justify-between pt-gutter-sm">
+                <span data-design-text-token="label-sm" class="font-label text-label-sm text-ink-muted uppercase tabular-nums">180G · 33⅓ RPM</span>
+                <button type="button" data-cat="HSH-002" data-track="01 · CROSSING" data-img="../../images/cover_shibuya.jpg" class="play-sleeve-btn px-gutter-sm py-gutter-xs border border-matte-black text-on-paper-white font-label text-label-sm uppercase rounded-none hover:bg-matte-black hover:text-on-matte-black">
+                  <span data-design-text-token="label-sm">CUE SLEEVE</span>
+                </button>
+              </div>
+            </div>
+          </article>
+
+          <!-- Sleeve 4 -->
+          <article data-genre="ambient" data-title="HALF-INCH REEL STUDIO D ARCHIVE HSH-001" class="sleeve-card border-r border-b border-hairline-light p-gutter-lg flex flex-col justify-between gap-gutter-md bg-paper-white">
+            <div class="flex items-center justify-between gap-gutter-sm">
+              <span data-design-text-token="label-sm" class="font-label text-label-sm text-ink-muted uppercase tabular-nums">CAT. NO. HSH-001</span>
+              <span data-design-text-token="label-sm" class="px-gutter-xs py-gutter-xs border border-matte-black text-on-paper-white font-label text-label-sm uppercase tabular-nums rounded-none">24/96</span>
+            </div>
+            <div class="w-full aspect-square bg-matte-black overflow-hidden rounded-none">
+              <img src="../../images/cover_tape.jpg" alt="Half-Inch Reel — Studio D Archive" class="w-full h-full object-cover block rounded-none">
+            </div>
+            <div class="flex flex-col gap-gutter-xs pt-gutter-xs border-t border-hairline-light">
+              <h2 data-design-text-token="headline-md" class="font-headline text-headline-md text-on-paper-white uppercase">HALF-INCH REEL</h2>
+              <p data-design-text-token="body-md" class="font-body text-body-md text-on-surface-variant">Studio D Archive — Tape Loops 01–04</p>
+              <div class="flex items-center justify-between pt-gutter-sm">
+                <span data-design-text-token="label-sm" class="font-label text-label-sm text-ink-muted uppercase tabular-nums">200G · 33⅓ RPM</span>
+                <button type="button" data-cat="HSH-001" data-track="01 · BIAS" data-img="../../images/cover_tape.jpg" class="play-sleeve-btn px-gutter-sm py-gutter-xs border border-matte-black text-on-paper-white font-label text-label-sm uppercase rounded-none hover:bg-matte-black hover:text-on-matte-black">
+                  <span data-design-text-token="label-sm">CUE SLEEVE</span>
+                </button>
+              </div>
+            </div>
+          </article>
+
+          <!-- Sleeve 5 -->
+          <article data-genre="field" data-title="WASHI & SUMI MIKA KOBAYASHI HSH-005" class="sleeve-card border-r border-b border-hairline-light p-gutter-lg flex flex-col justify-between gap-gutter-md bg-paper-white">
+            <div class="flex items-center justify-between gap-gutter-sm">
+              <span data-design-text-token="label-sm" class="font-label text-label-sm text-ink-muted uppercase tabular-nums">CAT. NO. HSH-005</span>
+              <span data-design-text-token="label-sm" class="px-gutter-xs py-gutter-xs border border-hairline-light text-ink-muted font-label text-label-sm uppercase tabular-nums rounded-none">16/44.1</span>
+            </div>
+            <div class="w-full aspect-square bg-matte-black overflow-hidden rounded-none">
+              <img src="../../images/cover_rain.jpg" alt="Washi & Sumi — Mika Kobayashi" class="w-full h-full object-cover block rounded-none">
+            </div>
+            <div class="flex flex-col gap-gutter-xs pt-gutter-xs border-t border-hairline-light">
+              <h2 data-design-text-token="headline-md" class="font-headline text-headline-md text-on-paper-white uppercase">WASHI &amp; SUMI</h2>
+              <p data-design-text-token="body-md" class="font-body text-body-md text-on-surface-variant">Mika Kobayashi — Paper Percussion</p>
+              <div class="flex items-center justify-between pt-gutter-sm">
+                <span data-design-text-token="label-sm" class="font-label text-label-sm text-ink-muted uppercase tabular-nums">180G · 33⅓ RPM</span>
+                <button type="button" data-cat="HSH-005" data-track="01 · INK" data-img="../../images/cover_rain.jpg" class="play-sleeve-btn px-gutter-sm py-gutter-xs border border-matte-black text-on-paper-white font-label text-label-sm uppercase rounded-none hover:bg-matte-black hover:text-on-matte-black">
+                  <span data-design-text-token="label-sm">CUE SLEEVE</span>
+                </button>
+              </div>
+            </div>
+          </article>
+
+          <!-- Sleeve 6 -->
+          <article data-genre="piano" data-title="FELT & BRASS KENJI TAKAHASHI HSH-006" class="sleeve-card border-r border-b border-hairline-light p-gutter-lg flex flex-col justify-between gap-gutter-md bg-paper-white">
+            <div class="flex items-center justify-between gap-gutter-sm">
+              <span data-design-text-token="label-sm" class="font-label text-label-sm text-ink-muted uppercase tabular-nums">CAT. NO. HSH-006</span>
+              <span data-design-text-token="label-sm" class="px-gutter-xs py-gutter-xs border border-matte-black text-on-paper-white font-label text-label-sm uppercase tabular-nums rounded-none">24/96</span>
+            </div>
+            <div class="w-full aspect-square bg-matte-black overflow-hidden rounded-none">
+              <img src="../../images/cover_felt.jpg" alt="Felt & Brass — Kenji Takahashi" class="w-full h-full object-cover block rounded-none">
+            </div>
+            <div class="flex flex-col gap-gutter-xs pt-gutter-xs border-t border-hairline-light">
+              <h2 data-design-text-token="headline-md" class="font-headline text-headline-md text-on-paper-white uppercase">FELT &amp; BRASS</h2>
+              <p data-design-text-token="body-md" class="font-body text-body-md text-on-surface-variant">Kenji Takahashi — Upright Solos</p>
+              <div class="flex items-center justify-between pt-gutter-sm">
+                <span data-design-text-token="label-sm" class="font-label text-label-sm text-ink-muted uppercase tabular-nums">180G · 45 RPM</span>
+                <button type="button" data-cat="HSH-006" data-track="01 · HAMMER" data-img="../../images/cover_felt.jpg" class="play-sleeve-btn px-gutter-sm py-gutter-xs border border-matte-black text-on-paper-white font-label text-label-sm uppercase rounded-none hover:bg-matte-black hover:text-on-matte-black">
+                  <span data-design-text-token="label-sm">CUE SLEEVE</span>
+                </button>
+              </div>
+            </div>
+          </article>
+
+        </div>
+      </section>
+
+      <!-- Footer -->
+      <footer class="pt-gutter-md border-t border-hairline-light flex flex-wrap items-center justify-between gap-gutter-md">
+        <span data-design-text-token="label-sm" class="font-label text-label-sm text-ink-muted uppercase">HUSH ARCHIVE CATALOG · DIRECT-TO-DISC SERIES</span>
+        <span data-design-text-token="label-sm" class="font-label text-label-sm text-ink-muted uppercase tabular-nums">TOKYO / 2026</span>
+      </footer>
+    </main>
+  </div>
+
+  <script>
+    (function () {
+      var genreBtns = document.querySelectorAll(".genre-btn");
+      var searchInput = document.getElementById("archive-search");
+      var cards = document.querySelectorAll(".sleeve-card");
+      var activeGenre = "all";
+
+      var obiToggle = document.getElementById("obi-play-toggle");
+      var marker = document.getElementById("vermilion-marker");
+      var statusEn = document.getElementById("obi-status-en");
+      var statusJp = document.getElementById("obi-status-jp");
+      var miniCover = document.getElementById("mini-cover");
+      var miniCat = document.getElementById("mini-cat");
+      var miniTrack = document.getElementById("mini-track");
+      var isPlaying = true;
+
+      function applyFilters() {
+        var q = (searchInput.value || "").trim().toUpperCase();
+        cards.forEach(function (card) {
+          var g = card.getAttribute("data-genre");
+          var title = card.getAttribute("data-title") || "";
+          var matchGenre = activeGenre === "all" || g === activeGenre;
+          var matchSearch = !q || title.indexOf(q) !== -1;
+          card.hidden = !(matchGenre && matchSearch);
+        });
+      }
+
+      genreBtns.forEach(function (btn) {
+        btn.addEventListener("click", function () {
+          activeGenre = btn.getAttribute("data-genre");
+          genreBtns.forEach(function (b) {
+            var isAct = b === btn;
+            b.setAttribute("aria-pressed", isAct ? "true" : "false");
+            b.className = isAct
+              ? "genre-btn px-gutter-md py-gutter-xs bg-matte-black text-on-matte-black border border-matte-black font-label text-label-sm uppercase rounded-none transition-colors duration-state-change"
+              : "genre-btn px-gutter-md py-gutter-xs bg-paper-white text-on-paper-white border border-hairline-light hover:border-matte-black font-label text-label-sm uppercase rounded-none transition-colors duration-state-change";
+          });
+          applyFilters();
+        });
+      });
+
+      searchInput.addEventListener("input", applyFilters);
+
+      obiToggle.addEventListener("click", function () {
+        isPlaying = !isPlaying;
+        marker.classList.toggle("opacity-30", !isPlaying);
+        marker.classList.toggle("opacity-100", isPlaying);
+        statusEn.textContent = isPlaying ? "PLAYING" : "PAUSED";
+        statusJp.textContent = isPlaying ? "再生中" : "一時停止";
+      });
+
+      document.querySelectorAll(".play-sleeve-btn").forEach(function (btn) {
+        btn.addEventListener("click", function () {
+          miniCat.textContent = btn.getAttribute("data-cat");
+          miniTrack.textContent = btn.getAttribute("data-track");
+          miniCover.src = btn.getAttribute("data-img");
+          isPlaying = true;
+          marker.classList.remove("opacity-30");
+          marker.classList.add("opacity-100");
+          statusEn.textContent = "PLAYING";
+          statusJp.textContent = "再生中";
+        });
+      });
+    })();
+  </script>
+</body>
+</html>
