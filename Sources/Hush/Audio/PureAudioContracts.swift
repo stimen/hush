@@ -1,3 +1,4 @@
+import AudioToolbox
 import CoreAudio
 import Foundation
 
@@ -303,6 +304,8 @@ public enum HogModeStatus: Equatable, Sendable {
 /// Graph topology currently active inside `AudioEngine`.
 public enum AudioGraphTopology: String, Equatable, Sendable {
     case directToOutput
+    case viaEQToOutput
+    case viaEQAndMixer
     case viaMainMixer
     case inactive
 
@@ -310,6 +313,10 @@ public enum AudioGraphTopology: String, Equatable, Sendable {
         switch self {
         case .directToOutput:
             return "Direct (no mixer)"
+        case .viaEQToOutput:
+            return "Direct + PEQ (64-bit)"
+        case .viaEQAndMixer:
+            return "Mixer + PEQ (64-bit)"
         case .viaMainMixer:
             return "Mixer graph"
         case .inactive:
@@ -324,6 +331,7 @@ public enum AudioPathStatus: Equatable, Sendable {
     case inactive
     case bitPerfect
     case pure
+    case dspActive
     case shared
     case resampling
 
@@ -335,6 +343,8 @@ public enum AudioPathStatus: Equatable, Sendable {
             return "Bit-perfect"
         case .pure:
             return "Pure"
+        case .dspActive:
+            return "DSP / EQ Active"
         case .shared:
             return "Shared"
         case .resampling:
@@ -365,6 +375,14 @@ public struct AudioOutputNotice: Identifiable, Equatable, Sendable {
         self.message = message
         self.severity = severity
         self.isDeviceDisconnected = isDeviceDisconnected
+    }
+
+    /// Semantic equality ignoring transient `id: UUID` so repeated identical hardware notices
+    /// do not re-trigger banners or `onAudioNotice` callbacks.
+    public static func == (lhs: AudioOutputNotice, rhs: AudioOutputNotice) -> Bool {
+        lhs.message == rhs.message
+            && lhs.severity == rhs.severity
+            && lhs.isDeviceDisconnected == rhs.isDeviceDisconnected
     }
 }
 
@@ -497,7 +515,10 @@ public struct AudioPathDiagnostics: Equatable, Sendable {
         isResampling: Bool,
         digitalVolume: Float,
         activeDSPDescriptions: [String] = [],
-        extraNote: String? = nil
+        extraNote: String? = nil,
+        isOutputDeviceBound: Bool = true,
+        activeGraphSampleRate: Double? = nil,
+        activeGraphChannels: Int? = nil
     ) -> AudioPathDiagnostics {
         let clampedVolume = min(max(digitalVolume, 0), 1)
         let isUnity = abs(clampedVolume - 1.0) < 0.0005
@@ -526,6 +547,8 @@ public struct AudioPathDiagnostics: Equatable, Sendable {
         }
 
         let rateMatches = deviceNominalSampleRate > 0 && abs(deviceNominalSampleRate - sourceFormat.sampleRate) < 1.0
+        let graphRateMatches = activeGraphSampleRate.map { $0 > 0 && abs($0 - sourceFormat.sampleRate) < 1.0 } ?? true
+        let graphChannelsMatch = activeGraphChannels.map { $0 > 0 && $0 == sourceFormat.channels } ?? true
         let effectiveResampling = isResampling || !rateMatches
         let channelsMatch = outputChannelCount > 0 && sourceFormat.channels == outputChannelCount
         let bitDepthExactInFloat32 = !sourceFormat.isFloatingPoint && sourceFormat.bitDepth > 0 && sourceFormat.bitDepth <= 24
@@ -534,8 +557,11 @@ public struct AudioPathDiagnostics: Equatable, Sendable {
         let canBeBitPerfect = isPureModeEnabled
             && noDSP
             && isUnity
+            && isOutputDeviceBound
             && isDeviceSampleRateConfirmed
             && rateMatches
+            && graphRateMatches
+            && graphChannelsMatch
             && !effectiveResampling
             && hogStatus.isAcquired
             && graphTopology == .directToOutput
@@ -547,7 +573,9 @@ public struct AudioPathDiagnostics: Equatable, Sendable {
             status = .bitPerfect
         } else if effectiveResampling {
             status = .resampling
-        } else if isPureModeEnabled && noDSP && isUnity && rateMatches && isDeviceSampleRateConfirmed {
+        } else if !noDSP {
+            status = .dspActive
+        } else if isPureModeEnabled && noDSP && isUnity && isOutputDeviceBound && rateMatches && graphRateMatches && isDeviceSampleRateConfirmed {
             status = .pure
         } else {
             status = .shared
@@ -559,6 +587,12 @@ public struct AudioPathDiagnostics: Equatable, Sendable {
         }
         if let hogReason = hogStatus.fallbackReason {
             notes.append(hogReason)
+        }
+        if !isOutputDeviceBound {
+            notes.append("Output device binding unconfirmed")
+        }
+        if !graphRateMatches || !graphChannelsMatch {
+            notes.append("Audio graph format mismatch")
         }
         if sourceFormat.bitDepth > 24 && isPureModeEnabled && !effectiveResampling {
             notes.append("\(sourceFormat.bitDepth)-bit source over Float32 graph (exact up to 24-bit int)")
@@ -669,9 +703,17 @@ public protocol CoreAudioBackendProtocol: AnyObject, Sendable {
     /// Queries available nominal sample rate ranges (`kAudioDevicePropertyAvailableNominalSampleRates`).
     func availableSampleRateRanges(for deviceID: AudioDeviceID) -> [AudioSampleRateRange]
 
+    /// Indicates whether `setNominalSampleRate` should be awaited asynchronously off `@MainActor`.
+    /// Production `CoreAudioHALBackend` returns `true` so hardware clock switches never block the UI thread.
+    var requiresAsyncSampleRateSwitch: Bool { get }
+
     /// Sets `kAudioDevicePropertyNominalSampleRate` and waits for CoreAudio listener / readback confirmation
     /// up to `timeout`. Returns the confirmed nominal sample rate read back from the device.
     func setNominalSampleRate(_ rate: Double, for deviceID: AudioDeviceID, timeout: TimeInterval) throws -> Double
+
+    /// Asynchronously sets `kAudioDevicePropertyNominalSampleRate` off `@MainActor` without blocking any thread,
+    /// waiting for CoreAudio listener / readback confirmation up to `timeout`.
+    func setNominalSampleRateAsync(_ rate: Double, for deviceID: AudioDeviceID, timeout: TimeInterval) async throws -> Double
 
     /// Reads current hog-mode owner PID (`-1` means unowned / shared).
     func hogModeOwnerPID(for deviceID: AudioDeviceID) -> pid_t?
@@ -681,7 +723,9 @@ public protocol CoreAudioBackendProtocol: AnyObject, Sendable {
     func acquireHogMode(for deviceID: AudioDeviceID) -> HogModeStatus
 
     /// Releases `kAudioDevicePropertyHogMode` if currently owned by this process.
-    func releaseHogMode(for deviceID: AudioDeviceID)
+    /// Returns `true` when hog ownership is confirmed released (or was not owned by this process).
+    @discardableResult
+    func releaseHogMode(for deviceID: AudioDeviceID) -> Bool
 
     /// Registers a callback for hardware topology, default device, sample rate, hog, and alive changes.
     /// Returns an opaque cancellation token; pass to `removeHardwareListener`.
@@ -690,6 +734,25 @@ public protocol CoreAudioBackendProtocol: AnyObject, Sendable {
     /// Starts watching per-device properties (sample rate, hog mode, alive) on the given active device.
     func watchDevice(_ deviceID: AudioDeviceID?)
 
+    /// Associates a watched device with a specific listener token so multiple consumers
+    /// (e.g. `AudioEngine` and `CoreAudioDeviceMonitor`) do not clobber each other's device listeners.
+    func watchDevice(_ deviceID: AudioDeviceID?, for token: UUID)
+
+    /// Binds an AUHAL output `AudioUnit` to `deviceID` and confirms the binding via readback.
+    func bindOutputUnit(_ audioUnit: AudioUnit?, to deviceID: AudioDeviceID) -> Bool
+
     /// Removes a previously registered hardware listener.
     func removeHardwareListener(_ token: UUID)
+}
+
+public extension CoreAudioBackendProtocol {
+    var requiresAsyncSampleRateSwitch: Bool { false }
+
+    func setNominalSampleRateAsync(_ rate: Double, for deviceID: AudioDeviceID, timeout: TimeInterval) async throws -> Double {
+        try setNominalSampleRate(rate, for: deviceID, timeout: timeout)
+    }
+
+    func watchDevice(_ deviceID: AudioDeviceID?, for token: UUID) {
+        watchDevice(deviceID)
+    }
 }

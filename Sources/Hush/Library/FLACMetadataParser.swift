@@ -57,7 +57,9 @@ public struct FLACMetadata: Sendable, Equatable {
 /// Reads `STREAMINFO` (0), `VORBIS_COMMENT` (4), and `PICTURE` (6) blocks without decoding audio frames.
 public enum FLACMetadataParser {
     private static let magic: [UInt8] = [0x66, 0x4C, 0x61, 0x43] // "fLaC"
+    private static let id3Prefix: [UInt8] = [0x49, 0x44, 0x33]   // "ID3"
     private static let maxBlockBytes = 64 * 1024 * 1024
+    private static let maxStackedID3Tags = 4
 
     public static func parse(data: Data) -> FLACMetadata? {
         var reader = DataReader(data: data)
@@ -109,10 +111,45 @@ public enum FLACMetadataParser {
 
     // MARK: - Core Block Traversal
 
+    /// Advances past any leading ID3v2 tag(s) prepended to a FLAC file and verifies the `fLaC` marker.
+    private static func advanceToFLACMagic<R: BlockReader>(in reader: inout R) -> Bool {
+        for _ in 0 ... maxStackedID3Tags {
+            guard let header = reader.readBytes(4) else {
+                return false
+            }
+            if header.elementsEqual(magic) {
+                return true
+            }
+            if header.prefix(3).elementsEqual(id3Prefix) {
+                // ID3v2 header is 10 bytes total: "ID3" (3) + version (2) + flags (1) + synchsafe size (4).
+                // We already consumed 4 bytes ("ID3" + major version); read the remaining 6 bytes.
+                guard let tail = reader.readBytes(6) else {
+                    return false
+                }
+                let base = tail.startIndex
+                let flags = tail[base + 1]
+                let s0 = tail[base + 2]
+                let s1 = tail[base + 3]
+                let s2 = tail[base + 4]
+                let s3 = tail[base + 5]
+                guard ((s0 | s1 | s2 | s3) & 0x80) == 0 else {
+                    return false
+                }
+                let payloadSize = (Int(s0) << 21) | (Int(s1) << 14) | (Int(s2) << 7) | Int(s3)
+                let footerSize = (flags & 0x10) != 0 ? 10 : 0
+                let skipTotal = payloadSize + footerSize
+                guard skipTotal >= 0, skipTotal <= maxBlockBytes, reader.skip(skipTotal) else {
+                    return false
+                }
+                continue
+            }
+            return false
+        }
+        return false
+    }
+
     private static func parse<R: BlockReader>(from reader: inout R) -> FLACMetadata? {
-        guard let headerMagic = reader.readBytes(4),
-              headerMagic.elementsEqual(magic)
-        else {
+        guard advanceToFLACMagic(in: &reader) else {
             return nil
         }
 
@@ -175,9 +212,7 @@ public enum FLACMetadataParser {
     }
 
     private static func extractPicture<R: BlockReader>(from reader: inout R) -> Data? {
-        guard let headerMagic = reader.readBytes(4),
-              headerMagic.elementsEqual(magic)
-        else {
+        guard advanceToFLACMagic(in: &reader) else {
             return nil
         }
 
@@ -222,9 +257,7 @@ public enum FLACMetadataParser {
     }
 
     private static func extractLyricsBlock<R: BlockReader>(from reader: inout R) -> String? {
-        guard let headerMagic = reader.readBytes(4),
-              headerMagic.elementsEqual(magic)
-        else {
+        guard advanceToFLACMagic(in: &reader) else {
             return nil
         }
 

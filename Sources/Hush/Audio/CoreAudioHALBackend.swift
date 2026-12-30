@@ -1,6 +1,8 @@
+import AudioToolbox
 import CoreAudio
 import Darwin
 import Foundation
+import os
 
 /// Production CoreAudio HAL backend implementing `CoreAudioBackendProtocol`.
 /// Uses only `CoreAudio`, `Foundation`, and `Darwin` (`getpid()`) — no Carbon dependency.
@@ -12,17 +14,20 @@ public final class CoreAudioHALBackend: CoreAudioBackendProtocol, @unchecked Sen
 
     private var listeners: [UUID: @Sendable (CoreAudioHardwareEvent) -> Void] = [:]
     private var systemListenerRegistrations: [ListenerRegistration] = []
-    private var watchedDeviceID: AudioDeviceID?
-    private var deviceListenerRegistrations: [ListenerRegistration] = []
+    private var legacyWatchedDeviceID: AudioDeviceID?
+    private var watchedDevicesByToken: [UUID: AudioDeviceID] = [:]
+    private var deviceListenerRegistrationsByDevice: [AudioDeviceID: [ListenerRegistration]] = [:]
 
     private init() {}
 
     deinit {
         let registrations: [ListenerRegistration] = stateLock.withLock {
-            let all = systemListenerRegistrations + deviceListenerRegistrations
+            let deviceRegs = deviceListenerRegistrationsByDevice.values.flatMap { $0 }
+            let all = systemListenerRegistrations + deviceRegs
             systemListenerRegistrations.removeAll()
-            deviceListenerRegistrations.removeAll()
-            watchedDeviceID = nil
+            deviceListenerRegistrationsByDevice.removeAll()
+            legacyWatchedDeviceID = nil
+            watchedDevicesByToken.removeAll()
             listeners.removeAll()
             return all
         }
@@ -175,6 +180,39 @@ public final class CoreAudioHALBackend: CoreAudioBackendProtocol, @unchecked Sen
         }
     }
 
+    public var requiresAsyncSampleRateSwitch: Bool { true }
+
+    public func setNominalSampleRateAsync(
+        _ rate: Double,
+        for deviceID: AudioDeviceID,
+        timeout: TimeInterval
+    ) async throws -> Double {
+        guard let initialRate = nominalSampleRate(for: deviceID) else {
+            throw CoreAudioBackendError.deviceNotFound("\(deviceID)")
+        }
+
+        if abs(initialRate - rate) < 1.0 {
+            return initialRate
+        }
+
+        let confirmQueue = DispatchQueue(label: "com.hush.audio.hal.rateConfirm", qos: .utility)
+        let box = AsyncSampleRateSwitchBox(
+            backend: self,
+            deviceID: deviceID,
+            targetRate: rate,
+            initialRate: initialRate,
+            queue: confirmQueue
+        )
+
+        return try await withTaskCancellationHandler {
+            try await withCheckedThrowingContinuation { continuation in
+                box.start(timeout: max(timeout, 0.05), continuation: continuation)
+            }
+        } onCancel: {
+            box.cancel()
+        }
+    }
+
     public func setNominalSampleRate(
         _ rate: Double,
         for deviceID: AudioDeviceID,
@@ -310,9 +348,15 @@ public final class CoreAudioHALBackend: CoreAudioBackendProtocol, @unchecked Sen
         return .failed(reason: "Driver did not confirm Exclusive Mode ownership")
     }
 
-    public func releaseHogMode(for deviceID: AudioDeviceID) {
+    @discardableResult
+    public func releaseHogMode(for deviceID: AudioDeviceID) -> Bool {
         let currentPID = getpid()
-        guard hogModeOwnerPID(for: deviceID) == currentPID else { return }
+        guard let owner = hogModeOwnerPID(for: deviceID) else {
+            return true
+        }
+        guard owner == currentPID else {
+            return true
+        }
 
         var address = AudioObjectPropertyAddress(
             mSelector: kAudioDevicePropertyHogMode,
@@ -321,7 +365,11 @@ public final class CoreAudioHALBackend: CoreAudioBackendProtocol, @unchecked Sen
         )
         var releasePID: pid_t = -1
         let size = UInt32(MemoryLayout<pid_t>.size)
-        AudioObjectSetPropertyData(deviceID, &address, 0, nil, size, &releasePID)
+        let status = AudioObjectSetPropertyData(deviceID, &address, 0, nil, size, &releasePID)
+        guard status == noErr else {
+            return false
+        }
+        return hogModeOwnerPID(for: deviceID) != currentPID
     }
 
     // MARK: - Hardware Listeners
@@ -343,51 +391,128 @@ public final class CoreAudioHALBackend: CoreAudioBackendProtocol, @unchecked Sen
     public func removeHardwareListener(_ token: UUID) {
         let registrationsToRemove: [ListenerRegistration] = stateLock.withLock {
             listeners.removeValue(forKey: token)
-            guard listeners.isEmpty else { return [] }
-            let removed = systemListenerRegistrations + deviceListenerRegistrations
-            systemListenerRegistrations.removeAll()
-            deviceListenerRegistrations.removeAll()
-            watchedDeviceID = nil
-            return removed
+            watchedDevicesByToken.removeValue(forKey: token)
+            if listeners.isEmpty {
+                let deviceRegs = deviceListenerRegistrationsByDevice.values.flatMap { $0 }
+                let removed = systemListenerRegistrations + deviceRegs
+                systemListenerRegistrations.removeAll()
+                deviceListenerRegistrationsByDevice.removeAll()
+                legacyWatchedDeviceID = nil
+                watchedDevicesByToken.removeAll()
+                return removed
+            }
+            return []
         }
 
-        for registration in registrationsToRemove {
-            registration.unregister()
+        if !registrationsToRemove.isEmpty {
+            for registration in registrationsToRemove {
+                registration.unregister()
+            }
+        } else {
+            reconcileWatchedDevices()
         }
     }
 
     public func watchDevice(_ deviceID: AudioDeviceID?) {
         let normalizedID: AudioDeviceID? = (deviceID == AudioDeviceID(kAudioObjectUnknown)) ? nil : deviceID
+        stateLock.withLock {
+            legacyWatchedDeviceID = normalizedID
+        }
+        reconcileWatchedDevices()
+    }
 
-        let oldRegistrations: [ListenerRegistration]? = stateLock.withLock {
-            if watchedDeviceID == normalizedID {
-                return nil
+    public func watchDevice(_ deviceID: AudioDeviceID?, for token: UUID) {
+        let normalizedID: AudioDeviceID? = (deviceID == AudioDeviceID(kAudioObjectUnknown)) ? nil : deviceID
+        stateLock.withLock {
+            if let normalizedID {
+                watchedDevicesByToken[token] = normalizedID
+            } else {
+                watchedDevicesByToken.removeValue(forKey: token)
             }
-            let old = deviceListenerRegistrations
-            deviceListenerRegistrations.removeAll()
-            watchedDeviceID = normalizedID
-            return old
         }
+        reconcileWatchedDevices()
+    }
 
-        guard let oldRegistrations else { return }
-
-        for registration in oldRegistrations {
-            registration.unregister()
+    public func bindOutputUnit(_ audioUnit: AudioUnit?, to deviceID: AudioDeviceID) -> Bool {
+        guard let audioUnit, deviceID != AudioDeviceID(kAudioObjectUnknown) else {
+            return false
         }
-
-        guard let targetDeviceID = normalizedID else { return }
-
-        let newRegistrations = createDeviceListeners(for: targetDeviceID)
-        let shouldUnregisterImmediately: Bool = stateLock.withLock {
-            guard watchedDeviceID == targetDeviceID else { return true }
-            deviceListenerRegistrations = newRegistrations
+        var targetID = deviceID
+        let size = UInt32(MemoryLayout<AudioDeviceID>.size)
+        let setStatus = AudioUnitSetProperty(
+            audioUnit,
+            kAudioOutputUnitProperty_CurrentDevice,
+            kAudioUnitScope_Global,
+            0,
+            &targetID,
+            size
+        )
+        guard setStatus == noErr else {
             return false
         }
 
-        if shouldUnregisterImmediately {
-            for registration in newRegistrations {
-                registration.unregister()
+        var readbackID = AudioDeviceID(kAudioObjectUnknown)
+        var readbackSize = size
+        let getStatus = AudioUnitGetProperty(
+            audioUnit,
+            kAudioOutputUnitProperty_CurrentDevice,
+            kAudioUnitScope_Global,
+            0,
+            &readbackID,
+            &readbackSize
+        )
+        return getStatus == noErr && readbackID == deviceID
+    }
+
+    private func desiredWatchedDevicesLocked() -> Set<AudioDeviceID> {
+        var desired = Set(watchedDevicesByToken.values)
+        if let legacyWatchedDeviceID {
+            desired.insert(legacyWatchedDeviceID)
+        }
+        return desired
+    }
+
+    private func reconcileWatchedDevices() {
+        let (removedRegistrations, devicesToAdd): ([ListenerRegistration], [AudioDeviceID]) = stateLock.withLock {
+            let desired = desiredWatchedDevicesLocked()
+            var removed: [ListenerRegistration] = []
+
+            for existingID in Array(deviceListenerRegistrationsByDevice.keys) where !desired.contains(existingID) {
+                if let regs = deviceListenerRegistrationsByDevice.removeValue(forKey: existingID) {
+                    removed.append(contentsOf: regs)
+                }
             }
+
+            let toAdd = desired.filter { deviceListenerRegistrationsByDevice[$0] == nil }
+            return (removed, Array(toAdd))
+        }
+
+        for registration in removedRegistrations {
+            registration.unregister()
+        }
+
+        guard !devicesToAdd.isEmpty else { return }
+
+        var newlyCreated: [AudioDeviceID: [ListenerRegistration]] = [:]
+        for deviceID in devicesToAdd {
+            newlyCreated[deviceID] = createDeviceListeners(for: deviceID)
+        }
+
+        let discarded: [ListenerRegistration] = stateLock.withLock {
+            let desired = desiredWatchedDevicesLocked()
+            var toDiscard: [ListenerRegistration] = []
+            for (deviceID, regs) in newlyCreated {
+                if desired.contains(deviceID), deviceListenerRegistrationsByDevice[deviceID] == nil {
+                    deviceListenerRegistrationsByDevice[deviceID] = regs
+                } else {
+                    toDiscard.append(contentsOf: regs)
+                }
+            }
+            return toDiscard
+        }
+
+        for registration in discarded {
+            registration.unregister()
         }
     }
 
@@ -662,5 +787,199 @@ private struct ListenerRegistration: @unchecked Sendable {
     func unregister() {
         var mutableAddress = address
         AudioObjectRemovePropertyListenerBlock(objectID, &mutableAddress, queue, block)
+    }
+}
+
+/// Non-blocking, cancellation-safe state machine for awaiting CoreAudio sample-rate confirmation
+/// on a utility dispatch queue without blocking `@MainActor` or Swift's cooperative thread pool.
+private final class AsyncSampleRateSwitchBox: @unchecked Sendable {
+    private struct CleanupPayload: @unchecked Sendable {
+        let continuation: CheckedContinuation<Double, Error>?
+        let registration: ListenerRegistration?
+        let timer: DispatchSourceTimer?
+    }
+
+    private struct State: @unchecked Sendable {
+        var continuation: CheckedContinuation<Double, Error>?
+        var isFinished: Bool = false
+        var isCancelledBeforeStart: Bool = false
+        var registration: ListenerRegistration?
+        var timer: DispatchSourceTimer?
+    }
+
+    private let backend: CoreAudioHALBackend
+    private let deviceID: AudioDeviceID
+    private let targetRate: Double
+    private let initialRate: Double
+    private let queue: DispatchQueue
+    private let lock = OSAllocatedUnfairLock<State>(initialState: State())
+
+    init(
+        backend: CoreAudioHALBackend,
+        deviceID: AudioDeviceID,
+        targetRate: Double,
+        initialRate: Double,
+        queue: DispatchQueue
+    ) {
+        self.backend = backend
+        self.deviceID = deviceID
+        self.targetRate = targetRate
+        self.initialRate = initialRate
+        self.queue = queue
+    }
+
+    func start(timeout: TimeInterval, continuation: CheckedContinuation<Double, Error>) {
+        let alreadyCancelled: Bool = lock.withLock { state in
+            if state.isCancelledBeforeStart {
+                state.isFinished = true
+                return true
+            }
+            state.continuation = continuation
+            return false
+        }
+
+        if alreadyCancelled {
+            continuation.resume(throwing: CancellationError())
+            return
+        }
+
+        let deadline = DispatchTime.now() + timeout
+        queue.async { [weak self] in
+            self?.beginHardwareSwitch(deadline: deadline)
+        }
+    }
+
+    func cancel() {
+        let cleanup: CleanupPayload? = lock.withLock { state in
+            if state.isFinished {
+                return nil
+            }
+            guard let cont = state.continuation else {
+                state.isCancelledBeforeStart = true
+                return nil
+            }
+            state.isFinished = true
+            state.continuation = nil
+            let reg = state.registration
+            state.registration = nil
+            let timer = state.timer
+            state.timer = nil
+            return CleanupPayload(continuation: cont, registration: reg, timer: timer)
+        }
+
+        guard let cleanup else { return }
+        teardown(registration: cleanup.registration, timer: cleanup.timer)
+        cleanup.continuation?.resume(throwing: CancellationError())
+    }
+
+    private func beginHardwareSwitch(deadline: DispatchTime) {
+        if lock.withLock({ $0.isFinished }) {
+            return
+        }
+
+        var address = AudioObjectPropertyAddress(
+            mSelector: kAudioDevicePropertyNominalSampleRate,
+            mScope: kAudioObjectPropertyScopeGlobal,
+            mElement: kAudioObjectPropertyElementMain
+        )
+
+        let listenerBlock: AudioObjectPropertyListenerBlock = { [weak self] _, _ in
+            guard let self else { return }
+            if let current = self.backend.nominalSampleRate(for: self.deviceID),
+               abs(current - self.targetRate) < 1.0 {
+                self.complete(with: .success(current))
+            }
+        }
+
+        let addStatus = AudioObjectAddPropertyListenerBlock(deviceID, &address, queue, listenerBlock)
+        if addStatus == noErr {
+            let reg = ListenerRegistration(
+                objectID: deviceID,
+                address: address,
+                queue: queue,
+                block: listenerBlock
+            )
+            let shouldRemoveImmediately: Bool = lock.withLock { state in
+                if state.isFinished {
+                    return true
+                }
+                state.registration = reg
+                return false
+            }
+            if shouldRemoveImmediately {
+                reg.unregister()
+                return
+            }
+        }
+
+        var requestedRate = Float64(targetRate)
+        let size = UInt32(MemoryLayout<Float64>.size)
+        let setStatus = AudioObjectSetPropertyData(deviceID, &address, 0, nil, size, &requestedRate)
+        guard setStatus == noErr else {
+            let actual = backend.nominalSampleRate(for: deviceID) ?? initialRate
+            complete(with: .failure(CoreAudioBackendError.sampleRateChangeFailed(target: targetRate, actual: actual, status: setStatus)))
+            return
+        }
+
+        if let readback = backend.nominalSampleRate(for: deviceID), abs(readback - targetRate) < 1.0 {
+            complete(with: .success(readback))
+            return
+        }
+
+        let timer = DispatchSource.makeTimerSource(queue: queue)
+        timer.schedule(deadline: .now() + .milliseconds(25), repeating: .milliseconds(25), leeway: .milliseconds(5))
+        timer.setEventHandler { [weak self] in
+            guard let self else { return }
+            if let readback = self.backend.nominalSampleRate(for: self.deviceID),
+               abs(readback - self.targetRate) < 1.0 {
+                self.complete(with: .success(readback))
+                return
+            }
+            if DispatchTime.now() >= deadline {
+                let latest = self.backend.nominalSampleRate(for: self.deviceID) ?? self.initialRate
+                if abs(latest - self.targetRate) < 1.0 {
+                    self.complete(with: .success(latest))
+                } else {
+                    self.complete(with: .failure(CoreAudioBackendError.sampleRateConfirmationTimedOut(target: self.targetRate, actual: latest)))
+                }
+            }
+        }
+
+        let shouldCancelTimerImmediately: Bool = lock.withLock { state in
+            if state.isFinished {
+                return true
+            }
+            state.timer = timer
+            return false
+        }
+
+        if shouldCancelTimerImmediately {
+            timer.cancel()
+            return
+        }
+        timer.resume()
+    }
+
+    private func complete(with result: Result<Double, Error>) {
+        let cleanup: CleanupPayload? = lock.withLock { state in
+            guard !state.isFinished else { return nil }
+            state.isFinished = true
+            let cont = state.continuation
+            state.continuation = nil
+            let reg = state.registration
+            state.registration = nil
+            let timer = state.timer
+            state.timer = nil
+            return CleanupPayload(continuation: cont, registration: reg, timer: timer)
+        }
+
+        guard let cleanup else { return }
+        teardown(registration: cleanup.registration, timer: cleanup.timer)
+        cleanup.continuation?.resume(with: result)
+    }
+
+    private func teardown(registration: ListenerRegistration?, timer: DispatchSourceTimer?) {
+        timer?.cancel()
+        registration?.unregister()
     }
 }

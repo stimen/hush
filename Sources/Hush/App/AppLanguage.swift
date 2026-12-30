@@ -275,6 +275,17 @@ public struct HushStrings: Equatable, Sendable {
 
     public var noRecordCued: String { isRU ? "НЕТ ЗАПИСИ" : "NO RECORD CUED" }
     public var selectAlbumPrompt: String { isRU ? "ВЫБЕРИТЕ АЛЬБОМ В АРХИВЕ" : "SELECT AN ALBUM FROM ARCHIVE" }
+    public var volumeLabel: String { isRU ? "ГРОМКОСТЬ" : "VOLUME" }
+    public var muteLabel: String { isRU ? "ВЫКЛЮЧИТЬ ЗВУК" : "MUTE" }
+    public var unmuteLabel: String { isRU ? "ВКЛЮЧИТЬ ЗВУК" : "UNMUTE" }
+    public var volumeUnityHelp: String {
+        isRU
+            ? "Прямой уровень (100%) — регулируйте громкость на ЦАП / усилителе"
+            : "Unity gain (100%) — control volume on DAC/hardware"
+    }
+    public func digitalVolumeHelp(percent: Int) -> String {
+        isRU ? "Цифровая громкость \(percent)%" : "Digital volume \(percent)%"
+    }
 
     // MARK: - Sleeve & Focus Screens
 
@@ -585,6 +596,82 @@ public struct HushStrings: Equatable, Sendable {
         }
         return "EVERY \(seconds)S"
     }
+
+    // MARK: - Settings Tabs & Equalizer
+
+    public var settingsTabGeneral: String { isRU ? "ОСНОВНЫЕ" : "GENERAL" }
+    public var settingsTabAudio: String { isRU ? "АУДИО" : "AUDIO" }
+    public var settingsTabEqualizer: String { isRU ? "ЭКВАЛАЙЗЕР" : "EQUALIZER" }
+    public var eqTitle: String { isRU ? "ЭКВАЛАЙЗЕР" : "EQUALIZER" }
+    public var eqModeSimple: String { isRU ? "УПРОЩЁННЫЙ" : "SIMPLE" }
+    public var eqModeFull: String { isRU ? "ПОЛНЫЙ PEQ" : "FULL PEQ" }
+    public var eqAutoPreamp: String { isRU ? "АВТО-ПРЕАМП" : "AUTO PREAMP" }
+    public var eqPreamp: String { isRU ? "ПРЕАМП" : "PREAMP" }
+    public var eqPresets: String { isRU ? "ПРЕСЕТ" : "PRESET" }
+    public var eqSavePreset: String { isRU ? "СОХРАНИТЬ" : "SAVE" }
+    public var eqResetFlat: String { isRU ? "СБРОС" : "FLAT" }
+    public var eqImportAutoEQ: String { isRU ? "ИМПОРТ .TXT" : "IMPORT .TXT" }
+    public var eqExportAutoEQ: String { isRU ? "ЭКСПОРТ .TXT" : "EXPORT .TXT" }
+    public var eqAddBand: String { isRU ? "+ ПОЛОСА" : "+ ADD BAND" }
+    public var eqRTAToggle: String { isRU ? "СПЕКТР RTA" : "RTA SPECTRUM" }
+    public var eqOpenInSettings: String { isRU ? "ОТКРЫТЬ ЭКВАЛАЙЗЕР…" : "OPEN EQUALIZER…" }
+    public var eqSoftwareDSP: String { isRU ? "СОФТ DSP" : "SOFTWARE DSP" }
+    public var eqHardwareDAC: String { isRU ? "АППАРАТНЫЙ ЦАП" : "HARDWARE DAC" }
+    public var eqBypassed: String { isRU ? "ВЫКЛ" : "BYPASSED" }
+    public var eqReadFromDAC: String { isRU ? "СЧИТАТЬ С ЦАП" : "READ DAC" }
+    public var eqWriteToDAC: String { isRU ? "ЗАПИСАТЬ НА ЦАП" : "WRITE TO DAC" }
+    public var eqFitToDAC: String { isRU ? "ПОДОГНАТЬ ПОД ЦАП" : "FIT TO DAC" }
+    public var eqDeviceProfileLabel: String { isRU ? "ПРОФИЛЬ УСТРОЙСТВА" : "DEVICE PROFILE" }
+    public var eqDawnCompatibility: String { isRU ? "РЕЖИМ DAWN PRO 2" : "DAWN PRO 2 HARDWARE" }
+
+    // MARK: - Archive Sub-Modes (Albums / Artists / Songs) & Instant Search
+
+    public var archiveTabAlbums: String { isRU ? "АЛЬБОМЫ" : "ALBUMS" }
+    public var archiveTabArtists: String { isRU ? "АРТИСТЫ" : "ARTISTS" }
+    public var archiveTabSongs: String { isRU ? "ТРЕКИ" : "SONGS" }
+    public var instantSearchPlaceholder: String {
+        isRU ? "Поиск альбомов, артистов, треков, 24/96… (⌘F)" : "Search albums, artists, songs, 24/96… (⌘F)"
+    }
+    public var actionPlayAll: String { isRU ? "СЛУШАТЬ ВСЕ" : "PLAY ALL" }
+    public var actionShuffleAll: String { isRU ? "ПЕРЕМЕШАТЬ" : "SHUFFLE" }
+    public var artistDiscographyTitle: String { isRU ? "ДИСКОГРАФИЯ" : "DISCOGRAPHY" }
+    public var artistAllTracksTitle: String { isRU ? "ВСЕ ТРЕКИ АРТИСТА" : "ALL ARTIST TRACKS" }
+    public var songsColTitle: String { isRU ? "НАЗВАНИЕ" : "TITLE" }
+    public var songsColArtist: String { isRU ? "АРТИСТ" : "ARTIST" }
+    public var songsColAlbum: String { isRU ? "АЛЬБОМ" : "ALBUM" }
+    public var songsColFormat: String { isRU ? "ФОРМАТ" : "FORMAT" }
+    public var songsColDuration: String { isRU ? "ВРЕМЯ" : "TIME" }
+    public var menuInspectQuality: String { isRU ? "Проверить качество (DR / Спектр)…" : "Inspect Audio Quality (DR / Spectrum)…" }
+
+    // MARK: - Audio Quality Inspector
+
+    public var qualityInspectorTitle: String { isRU ? "ПРОВЕРКА КАЧЕСТВА АУДИО" : "AUDIO QUALITY INSPECTION" }
+    public var qualityAnalyzing: String { isRU ? "Анализ спектра, разрядности и DR…" : "Analyzing spectrum, bit depth, and DR…" }
+    public var qualityInspectFileButton: String { isRU ? "ПРОВЕРИТЬ ФАЙЛ / ПАПКУ…" : "INSPECT FILE / FOLDER…" }
+    public var qualityColTrack: String { isRU ? "ФАЙЛ" : "FILE" }
+    public var qualityColSpec: String { isRU ? "ПОТОК / БИТ" : "STREAM / BITS" }
+    public var qualityColBandwidth: String { isRU ? "СПЕКТР" : "BANDWIDTH" }
+    public var qualityColDR: String { "DR" }
+    public var qualityColPeakRMS: String { isRU ? "ПИК / RMS" : "PEAK / RMS" }
+    public var qualityColVerdict: String { isRU ? "ВЕРДИКТ" : "VERDICT" }
+    public var actionClose: String { isRU ? "ЗАКРЫТЬ" : "CLOSE" }
+
+    // MARK: - Soulseek Search Filters & Sorting
+
+    public var slskFilterAllRates: String { isRU ? "ВСЕ ЧАСТОТЫ" : "ALL RATES" }
+    public var slskFilterCD1644: String { "16/44.1 CD" }
+    public var slskFilterStudio24: String { "24/44–48" }
+    public var slskFilterAny24Bit: String { "24-BIT" }
+    public var slskFilterHiRes: String { "HI-RES 88.2+" }
+    public var slskFilterExactRateMenu: String { isRU ? "ЧАСТОТА" : "RATE" }
+    public var slskFilterFreeSlot: String { isRU ? "СВОБОДНЫЙ СЛОТ" : "FREE SLOT" }
+    public var slskFilterCleanOnly: String { isRU ? "ТОЛЬКО ЧИСТЫЕ" : "CLEAN ONLY" }
+    public var slskFilterSingles: String { isRU ? "+ СИНГЛЫ" : "+ SINGLES" }
+    public var slskFilterAllAudio: String { isRU ? "ВСЕ ФОРМАТЫ" : "ALL AUDIO" }
+    public var slskFilterEditionAll: String { isRU ? "ВСЕ ИЗДАНИЯ" : "ALL EDITIONS" }
+    public var slskFilterEditionStudio: String { "STUDIO" }
+    public var slskFilterEditionVinyl: String { "VINYL" }
+    public var slskResetFilters: String { isRU ? "СБРОС" : "RESET" }
 }
 
 private struct L10nEnvironmentKey: EnvironmentKey {

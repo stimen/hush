@@ -24,6 +24,7 @@ public final class PlayerStore {
     public let queueStore: QueueStore
     public let audioEngine: AudioEngine
     public let deviceMonitor: CoreAudioDeviceMonitor
+    public let equalizerStore: EqualizerStore
 
     public private(set) var isPlaying: Bool = false
     public var currentTrack: Track? { queueStore.nowPlaying }
@@ -54,6 +55,7 @@ public final class PlayerStore {
         queueStore: QueueStore,
         audioEngine: AudioEngine = AudioEngine(),
         deviceMonitor: CoreAudioDeviceMonitor = CoreAudioDeviceMonitor(),
+        equalizerStore: EqualizerStore = EqualizerStore(),
         preferences: HushPreferences = .shared,
         enableSystemMediaControls: Bool = true
     ) {
@@ -61,6 +63,7 @@ public final class PlayerStore {
         self.queueStore = queueStore
         self.audioEngine = audioEngine
         self.deviceMonitor = deviceMonitor
+        self.equalizerStore = equalizerStore
         self.preferences = preferences
 
         self.queueStore.endBehavior = preferences.queueEndBehavior
@@ -86,19 +89,37 @@ public final class PlayerStore {
             )
         }
 
+        self.equalizerStore.onSnapshotChanged = { [weak self] snapshot in
+            self?.audioEngine.applyEqualizerSnapshot(snapshot)
+        }
+        self.equalizerStore.onRTAToggled = { [weak self] enabled in
+            self?.audioEngine.setRTAEnabled(enabled)
+        }
+        self.audioEngine.onRTABinsUpdated = { [weak self] bins in
+            self?.equalizerStore.updateRTABins(bins)
+        }
+        self.equalizerStore.bindToOutputDevice(
+            uid: preferences.selectedOutputDeviceUID,
+            name: self.deviceMonitor.currentOutputDeviceName,
+            device: self.deviceMonitor.activeOutputDevice
+        )
+        self.audioEngine.applyEqualizerSnapshot(self.equalizerStore.currentSnapshot)
+
         self.volume = audioEngine.volume
         self.audioDiagnostics = audioEngine.diagnostics
         self.audioNotice = audioEngine.audioNotice
 
-        self.deviceMonitor.onHardwareEvent = { [weak self] event in
-            self?.audioEngine.handleHardwareEvent(event)
-        }
+        // `AudioEngine` registers its own hardware listener directly on the backend,
+        // so do not forward `deviceMonitor.onHardwareEvent` into `audioEngine` again.
 
         self.audioEngine.onTrackFinished = { [weak self] in
             self?.handleTrackFinished()
         }
         self.audioEngine.onDiagnosticsChanged = { [weak self] diagnostics in
             self?.audioDiagnostics = diagnostics
+            if let rate = diagnostics.sourceFormat?.sampleRate, rate > 0 {
+                self?.equalizerStore.updateCurrentSampleRate(rate)
+            }
         }
         self.audioEngine.onAudioNotice = { [weak self] notice in
             self?.audioNotice = notice
@@ -130,6 +151,25 @@ public final class PlayerStore {
 
     public func playAlbum(_ album: Album, startingAt track: Track? = nil, shuffled: Bool = false) {
         guard queueStore.playAlbum(album, startingAt: track, shuffled: shuffled) != nil else {
+            return
+        }
+        startPlayingCurrentTrackWithSkipFallback()
+    }
+
+    public func playTracks(
+        _ tracks: [Track],
+        startingAt track: Track? = nil,
+        sourceID: String,
+        sourceTitle: String,
+        shuffled: Bool = false
+    ) {
+        guard queueStore.playTracks(
+            tracks,
+            startingAt: track,
+            sourceID: sourceID,
+            sourceTitle: sourceTitle,
+            shuffled: shuffled
+        ) != nil else {
             return
         }
         startPlayingCurrentTrackWithSkipFallback()
@@ -248,6 +288,11 @@ public final class PlayerStore {
         preferences.selectedOutputDeviceName = name
         deviceMonitor.selectOutputDevice(uid: uid, rememberedName: name)
         audioEngine.selectOutputDevice(uid: uid, rememberedName: name ?? deviceMonitor.rememberedSelectedDeviceName)
+        equalizerStore.bindToOutputDevice(
+            uid: uid,
+            name: name ?? deviceMonitor.currentOutputDeviceName,
+            device: deviceMonitor.activeOutputDevice
+        )
         audioDiagnostics = audioEngine.diagnostics
         audioNotice = audioEngine.audioNotice
     }
@@ -360,6 +405,8 @@ public final class PlayerStore {
 
                 case .deviceDisconnected:
                     // Keep the current track intact; do not mark unreadable or skip.
+                    // Clear `hasLoadedCurrentTrack` so `play()` after reconnect loads the newly selected track instead of resuming a stale one.
+                    hasLoadedCurrentTrack = false
                     audioEngine.pause()
                     isPlaying = false
                     playbackAnchor = audioEngine.anchor

@@ -28,7 +28,14 @@ public final class LibraryStore {
     public private(set) var scanState: ScanState = .empty
     public private(set) var albums: [Album] = []
     public private(set) var tracksByID: [String: Track] = [:]
-    public var sortOrder: AlbumSortOrder = .recentlyAdded
+    public private(set) var searchIndex: LibrarySearchIndex = .empty
+    public var sortOrder: AlbumSortOrder = .recentlyAdded {
+        didSet {
+            if sortOrder != oldValue {
+                rebuildSortedAlbums()
+            }
+        }
+    }
     public var isCompactGrid: Bool = false
     public let artworkCache: ArtworkCache
 
@@ -38,40 +45,72 @@ public final class LibraryStore {
     @ObservationIgnored private let scanner: LibraryScanner
     @ObservationIgnored private var albumsByID: [String: Album] = [:]
     @ObservationIgnored private var scannedArtworkSources: [String: ArtworkSource] = [:]
+    @ObservationIgnored private var customArtworkAlbumIDs: Set<String> = []
+    @ObservationIgnored private var cachedSortedAlbums: [Album] = []
+    @ObservationIgnored private var cachedArtistCount: Int = 0
     @ObservationIgnored private var activeScanToken: UUID?
     @ObservationIgnored private var activeScanTask: Task<Void, Never>?
+    @ObservationIgnored private var folderWatcher: LibraryFolderWatcher?
+    @ObservationIgnored private let watcherDebounceInterval: TimeInterval
 
     public init(
         bookmarkStore: BookmarkStore? = nil,
         cacheStore: LibraryCacheStore = LibraryCacheStore(),
         artworkCache: ArtworkCache? = nil,
         customArtworkStore: CustomArtworkStore = CustomArtworkStore(),
-        scanner: LibraryScanner = LibraryScanner()
+        scanner: LibraryScanner = LibraryScanner(),
+        watcherDebounceInterval: TimeInterval = 0.60
     ) {
         self.bookmarkStore = bookmarkStore ?? BookmarkStore()
         self.cacheStore = cacheStore
         self.artworkCache = artworkCache ?? ArtworkCache()
         self.customArtworkStore = customArtworkStore
         self.scanner = scanner
+        self.watcherDebounceInterval = watcherDebounceInterval
+    }
+
+    public var artists: [LibraryArtistSummary] {
+        searchIndex.artists
+    }
+
+    public var allTracks: [Track] {
+        searchIndex.allTracks
+    }
+
+    public func search(_ query: String) -> LibrarySearchResults {
+        searchIndex.search(query)
+    }
+
+    public func stopWatchingFolder() {
+        folderWatcher?.stop()
+        folderWatcher = nil
     }
 
     public var sortedAlbums: [Album] {
+        cachedSortedAlbums
+    }
+
+    public var artistCount: Int {
+        cachedArtistCount
+    }
+
+    private func rebuildSortedAlbums() {
         switch sortOrder {
         case .recentlyAdded:
-            return albums.sorted {
+            cachedSortedAlbums = albums.sorted {
                 if $0.dateAdded != $1.dateAdded {
                     return $0.dateAdded > $1.dateAdded
                 }
                 return $0.title.localizedStandardCompare($1.title) == .orderedAscending
             }
         case .title:
-            return albums.sorted {
+            cachedSortedAlbums = albums.sorted {
                 let cmp = $0.title.localizedStandardCompare($1.title)
                 if cmp != .orderedSame { return cmp == .orderedAscending }
                 return $0.artist.localizedStandardCompare($1.artist) == .orderedAscending
             }
         case .artist:
-            return albums.sorted {
+            cachedSortedAlbums = albums.sorted {
                 let cmp = $0.artist.localizedStandardCompare($1.artist)
                 if cmp != .orderedSame { return cmp == .orderedAscending }
                 let y0 = $0.year ?? Int.max
@@ -80,17 +119,13 @@ public final class LibraryStore {
                 return $0.title.localizedStandardCompare($1.title) == .orderedAscending
             }
         case .year:
-            return albums.sorted {
+            cachedSortedAlbums = albums.sorted {
                 let y0 = $0.year ?? Int.min
                 let y1 = $1.year ?? Int.min
                 if y0 != y1 { return y0 > y1 }
                 return $0.title.localizedStandardCompare($1.title) == .orderedAscending
             }
         }
-    }
-
-    public var artistCount: Int {
-        Set(albums.map { $0.artist.trimmingCharacters(in: .whitespacesAndNewlines).lowercased() }).count
     }
 
     public var displayFolderPath: String {
@@ -111,6 +146,7 @@ public final class LibraryStore {
 
     public func restoreSavedLibrary() async {
         guard let restoredURL = bookmarkStore.restoreFolder() else {
+            stopWatchingFolder()
             folderURL = nil
             applyAlbums([])
             scanState = .empty
@@ -118,6 +154,7 @@ public final class LibraryStore {
         }
 
         folderURL = restoredURL
+        startWatchingFolder(restoredURL)
         let restoredPath = restoredURL.standardizedFileURL.path
 
         if let snapshot = await cacheStore.loadSnapshot(),
@@ -163,6 +200,7 @@ public final class LibraryStore {
         }
         bookmarkStore.saveFolder(standardized)
         folderURL = standardized
+        startWatchingFolder(standardized)
         await runScan(for: standardized, silent: false)
     }
 
@@ -186,7 +224,7 @@ public final class LibraryStore {
         if let album = albumsByID[albumID] {
             _ = artworkCache.revision(forKey: album.artworkKey)
         }
-        return customArtworkStore.hasCustomArtwork(forAlbumID: albumID)
+        return customArtworkAlbumIDs.contains(albumID)
     }
 
     public func chooseCustomArtwork(for album: Album) {
@@ -211,6 +249,7 @@ public final class LibraryStore {
             return false
         }
 
+        customArtworkAlbumIDs.insert(album.id)
         artworkCache.invalidateAndUpdateSource(.imageFile(savedURL), forKey: album.artworkKey)
         persistCurrentSnapshotIfPossible()
         return true
@@ -218,17 +257,21 @@ public final class LibraryStore {
 
     public func removeCustomArtwork(for album: Album) {
         customArtworkStore.removeCustomArtwork(forAlbumID: album.id)
+        customArtworkAlbumIDs.remove(album.id)
         let originalSource = scannedArtworkSources[album.artworkKey]
         artworkCache.invalidateAndUpdateSource(originalSource, forKey: album.artworkKey)
         persistCurrentSnapshotIfPossible()
     }
 
     private func applyCustomArtworkOverrides(for targetAlbums: [Album]) {
+        var foundCustomIDs: Set<String> = []
         for album in targetAlbums {
             if let customURL = customArtworkStore.customArtworkURL(forAlbumID: album.id) {
+                foundCustomIDs.insert(album.id)
                 artworkCache.registerSource(.imageFile(customURL), forKey: album.artworkKey)
             }
         }
+        customArtworkAlbumIDs = foundCustomIDs
     }
 
     private func persistCurrentSnapshotIfPossible() {
@@ -381,5 +424,58 @@ public final class LibraryStore {
 
         albumsByID = newAlbumsByID
         tracksByID = newTracksByID
+        cachedArtistCount = Set(newAlbums.map { $0.artist.trimmingCharacters(in: .whitespacesAndNewlines).lowercased() }).count
+        rebuildSortedAlbums()
+        searchIndex = LibrarySearchIndex(albums: cachedSortedAlbums)
+    }
+
+    private func startWatchingFolder(_ url: URL) {
+        stopWatchingFolder()
+        let standardized = url.standardizedFileURL
+        folderWatcher = LibraryFolderWatcher(
+            folderURL: standardized,
+            debounceInterval: watcherDebounceInterval
+        ) { [weak self] changedPaths in
+            guard let self else { return }
+            Task { @MainActor [weak self] in
+                await self?.runIncrementalScan(changedPaths: changedPaths)
+            }
+        }
+    }
+
+    public func runIncrementalScan(changedPaths: Set<String>) async {
+        guard let folderURL else { return }
+        // Avoid colliding with an in-progress explicit full scan.
+        guard activeScanToken == nil else { return }
+
+        let token = UUID()
+        activeScanToken = token
+        let existingAlbums = self.albums
+        let existingSources = self.scannedArtworkSources
+        let scanner = self.scanner
+        let cacheStore = self.cacheStore
+
+        let result = await scanner.scanIncremental(
+            folderURL: folderURL,
+            existingAlbums: existingAlbums,
+            existingArtworkSources: existingSources,
+            changedPaths: changedPaths
+        )
+
+        guard activeScanToken == token else { return }
+        activeScanToken = nil
+
+        scannedArtworkSources = result.artworkSources
+        artworkCache.registerSources(result.artworkSources)
+        applyCustomArtworkOverrides(for: result.albums)
+        let mergedSources = artworkCache.allSources()
+        applyAlbums(result.albums)
+        scanState = result.albums.isEmpty ? .empty : .ready
+
+        await cacheStore.saveSnapshot(
+            folderURL: folderURL,
+            albums: result.albums,
+            artworkSources: mergedSources
+        )
     }
 }

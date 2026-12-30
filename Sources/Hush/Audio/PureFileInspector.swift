@@ -16,7 +16,9 @@ public enum PureFileInspector {
             ? Int(asbd.mChannelsPerFrame)
             : Int(fileFormat.channelCount)
 
-        if ext == "flac" || asbd.mFormatID == kAudioFormatFLAC {
+        // Trust stream header `mFormatID` before filename extension so a renamed non-FLAC file
+        // (e.g. 32-bit float WAV named `.flac`) never spoofs integer FLAC or `isFloatingPoint: false`.
+        if asbd.mFormatID == kAudioFormatFLAC {
             if let meta = FLACMetadataParser.parse(url: url) {
                 let sampleRate = meta.sampleRate > 0 ? Double(meta.sampleRate) : fallbackSampleRate
                 let channels = meta.channels > 0 ? meta.channels : fallbackChannels
@@ -148,7 +150,7 @@ public enum PureFileInspector {
         return 0
     }
 
-    private static func alacBitDepth(
+    internal static func alacBitDepth(
         settings: [String: Any],
         asbd: AudioStreamBasicDescription
     ) -> Int {
@@ -168,7 +170,9 @@ public enum PureFileInspector {
         case kAppleLosslessFormatFlag_32BitSourceData:
             return 32
         default:
-            return asbd.mBitsPerChannel > 0 ? Int(asbd.mBitsPerChannel) : 16
+            // Unknown ALAC source bit depth must report 0 (unknown) rather than guessing 16-bit
+            // and falsely qualifying a 32-bit stream for Bit-Perfect.
+            return asbd.mBitsPerChannel > 0 ? Int(asbd.mBitsPerChannel) : 0
         }
     }
 }

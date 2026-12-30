@@ -69,6 +69,7 @@ struct HushApp: App {
             .task {
                 appDelegate.onTerminate = {
                     soulseekStore.stopMonitoring()
+                    libraryStore.stopWatchingFolder()
                     playerStore.shutdownAudio()
                 }
                 soulseekStore.startMonitoring()
@@ -182,6 +183,13 @@ struct HushApp: App {
                 }
                 .keyboardShortcut("l", modifiers: .command)
                 .disabled(playerStore.currentTrack == nil)
+
+                Divider()
+
+                Button("Find in Library / Soulseek…") {
+                    navStore.requestFind()
+                }
+                .keyboardShortcut("f", modifiers: .command)
             }
 
             CommandMenu("Theme") {
@@ -228,15 +236,33 @@ struct HushApp: App {
                     }
                 }
             }
+
+            CommandGroup(replacing: .appSettings) {
+                OpenSettingsMenuButton()
+            }
         }
 
-        Settings {
+        Window("Hush Settings", id: "settings") {
             HushSettingsWindowView(
                 preferences: preferences,
                 libraryStore: libraryStore,
                 playerStore: playerStore
             )
+            .preferredColorScheme(resolvedPreferredColorScheme)
         }
+        .windowStyle(.hiddenTitleBar)
+        .windowResizability(.contentSize)
+    }
+}
+
+private struct OpenSettingsMenuButton: View {
+    @Environment(\.openWindow) private var openWindow
+
+    var body: some View {
+        Button("Settings…") {
+            openWindow(id: "settings")
+        }
+        .keyboardShortcut(",", modifiers: .command)
     }
 }
 

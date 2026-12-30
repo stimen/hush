@@ -18,6 +18,8 @@ public struct EditorialGlobalPlayerBar: View {
     @Environment(\.editorialPalette) private var palette
     @Environment(\.l10n) private var l10n
     @State private var isMetaHovered: Bool = false
+    @State private var isVolumePopoverPresented: Bool = false
+    @State private var lastNonZeroVolume: Float = 0.85
 
     public init(
         playerStore: PlayerStore,
@@ -98,6 +100,11 @@ public struct EditorialGlobalPlayerBar: View {
         .frame(height: EditorialVinylSpacing.globalBarHeight)
         .frame(maxWidth: .infinity)
         .background(palette.surfaceElevated)
+        .onChange(of: playerStore.volume) { _, newValue in
+            if newValue > 0.01 {
+                lastNonZeroVolume = newValue
+            }
+        }
     }
 
     // MARK: - Left Track Identity
@@ -255,6 +262,11 @@ public struct EditorialGlobalPlayerBar: View {
                 hasTrack: track != nil
             )
 
+            ViewThatFits(in: .horizontal) {
+                inlineVolumeControl
+                compactVolumeButton
+            }
+
             Button {
                 playerStore.queueStore.toggleShuffle()
             } label: {
@@ -324,6 +336,138 @@ public struct EditorialGlobalPlayerBar: View {
             .hushPointerCursor(track != nil)
             .help("Open Now Playing (⌘E)")
             .accessibilityLabel("Now Playing")
+        }
+    }
+
+    // MARK: - Volume Control
+
+    private var volumeSymbolName: String {
+        let vol = playerStore.volume
+        if vol <= 0.001 {
+            return "speaker.slash.fill"
+        } else if vol < 0.35 {
+            return "speaker.wave.1.fill"
+        } else if vol < 0.70 {
+            return "speaker.wave.2.fill"
+        } else {
+            return "speaker.wave.3.fill"
+        }
+    }
+
+    private var volumePercent: Int {
+        Int((min(max(playerStore.volume, 0), 1) * 100).rounded())
+    }
+
+    private var volumeHelpText: String {
+        if playerStore.isPureModeEnabled && playerStore.volume >= 0.999 {
+            return l10n.volumeUnityHelp
+        }
+        return l10n.digitalVolumeHelp(percent: volumePercent)
+    }
+
+    private var isMuted: Bool {
+        playerStore.volume <= 0.001
+    }
+
+    private func toggleMute() {
+        if playerStore.volume > 0.001 {
+            lastNonZeroVolume = playerStore.volume
+            playerStore.setVolume(0)
+        } else {
+            playerStore.setVolume(lastNonZeroVolume > 0.05 ? lastNonZeroVolume : 0.85)
+        }
+    }
+
+    private var inlineVolumeControl: some View {
+        HStack(spacing: 6) {
+            Button(action: toggleMute) {
+                Image(systemName: volumeSymbolName)
+                    .font(.system(size: 11, weight: .medium))
+                    .foregroundStyle(isMuted ? palette.textMuted : palette.textSecondary)
+                    .frame(width: 22, height: 22)
+                    .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .hushPointerCursor()
+            .help(isMuted ? l10n.unmuteLabel : l10n.muteLabel)
+            .accessibilityLabel(isMuted ? l10n.unmuteLabel : l10n.muteLabel)
+
+            EditorialVolumeSlider(
+                value: playerStore.volume,
+                orientation: .horizontal,
+                onChange: { playerStore.setVolume($0) }
+            )
+            .frame(width: 72, height: 24)
+            .help(volumeHelpText)
+            .accessibilityLabel(l10n.volumeLabel)
+            .accessibilityValue("\(volumePercent)%")
+        }
+        .fixedSize(horizontal: true, vertical: false)
+    }
+
+    private var compactVolumeButton: some View {
+        Button {
+            isVolumePopoverPresented.toggle()
+        } label: {
+            Image(systemName: volumeSymbolName)
+                .font(.system(size: 12, weight: .medium))
+                .foregroundStyle(
+                    isVolumePopoverPresented
+                        ? palette.controlOnFill
+                        : (isMuted ? palette.textMuted : palette.textPrimary)
+                )
+                .frame(width: 30, height: 30)
+                .background(
+                    isVolumePopoverPresented
+                        ? palette.controlFill
+                        : Color.clear
+                )
+                .overlay {
+                    Rectangle()
+                        .strokeBorder(palette.borderPrimary, lineWidth: EditorialVinylSpacing.borderSecondary)
+                }
+                .contentShape(Rectangle())
+        }
+        .buttonStyle(EditorialTactileButtonStyle(pressedScale: 0.96))
+        .hushPointerCursor()
+        .help(volumeHelpText)
+        .accessibilityLabel(l10n.volumeLabel)
+        .accessibilityValue("\(volumePercent)%")
+        .popover(isPresented: $isVolumePopoverPresented, arrowEdge: .top) {
+            VStack(spacing: EditorialVinylSpacing.gutterSM) {
+                Text("\(volumePercent)%")
+                    .editorialLabelSM()
+                    .foregroundStyle(palette.textPrimary)
+                    .monospacedDigit()
+
+                EditorialVolumeSlider(
+                    value: playerStore.volume,
+                    orientation: .vertical,
+                    onChange: { playerStore.setVolume($0) }
+                )
+                .frame(width: 24, height: 96)
+                .help(volumeHelpText)
+                .accessibilityLabel(l10n.volumeLabel)
+                .accessibilityValue("\(volumePercent)%")
+
+                Button(action: toggleMute) {
+                    Image(systemName: volumeSymbolName)
+                        .font(.system(size: 12, weight: .medium))
+                        .foregroundStyle(isMuted ? palette.textMuted : palette.textPrimary)
+                        .frame(width: 28, height: 28)
+                        .overlay {
+                            Rectangle()
+                                .strokeBorder(palette.borderPrimary, lineWidth: EditorialVinylSpacing.borderSecondary)
+                        }
+                        .contentShape(Rectangle())
+                }
+                .buttonStyle(EditorialTactileButtonStyle(pressedScale: 0.96))
+                .hushPointerCursor()
+                .help(isMuted ? l10n.unmuteLabel : l10n.muteLabel)
+                .accessibilityLabel(isMuted ? l10n.unmuteLabel : l10n.muteLabel)
+            }
+            .padding(EditorialVinylSpacing.gutterSM + 4)
+            .background(palette.surfaceElevated)
         }
     }
 }
@@ -437,5 +581,125 @@ private struct EditorialBarTimecodeView: View {
             return min(max(anchor.trackTime + delta, 0), duration)
         }
         return min(max(anchor.trackTime, 0), duration)
+    }
+}
+
+@MainActor
+private struct EditorialVolumeSlider: View {
+    enum Orientation {
+        case horizontal
+        case vertical
+    }
+
+    let value: Float
+    let orientation: Orientation
+    let onChange: (Float) -> Void
+
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.editorialPalette) private var palette
+    @State private var isHovered: Bool = false
+    @State private var isDragging: Bool = false
+
+    private var clampedFraction: CGFloat {
+        CGFloat(min(max(value, 0), 1))
+    }
+
+    var body: some View {
+        let isActive = isHovered || isDragging
+        let trackThickness: CGFloat = isActive ? 4 : 2
+        let stateAnim = EditorialVinylMotion.animation(EditorialVinylMotion.stateChange, reduceMotion: reduceMotion)
+
+        GeometryReader { geometry in
+            let size = geometry.size
+
+            ZStack {
+                Color.clear
+
+                if orientation == .horizontal {
+                    let trackWidth = max(size.width, 1)
+                    let fillWidth = max(0, min(trackWidth, clampedFraction * trackWidth))
+
+                    ZStack(alignment: .leading) {
+                        Rectangle()
+                            .fill(palette.borderHairline)
+                            .frame(height: trackThickness)
+
+                        Rectangle()
+                            .fill(palette.scrubberFill)
+                            .frame(width: fillWidth, height: trackThickness)
+
+                        if isActive {
+                            Rectangle()
+                                .fill(palette.vermilion)
+                                .frame(width: 2, height: 10)
+                                .offset(x: min(max(fillWidth - 1, 0), max(0, trackWidth - 2)))
+                        }
+                    }
+                    .frame(height: 10)
+                } else {
+                    let trackHeight = max(size.height, 1)
+                    let fillHeight = max(0, min(trackHeight, clampedFraction * trackHeight))
+
+                    ZStack(alignment: .bottom) {
+                        Rectangle()
+                            .fill(palette.borderHairline)
+                            .frame(width: trackThickness)
+
+                        Rectangle()
+                            .fill(palette.scrubberFill)
+                            .frame(width: trackThickness, height: fillHeight)
+
+                        if isActive {
+                            Rectangle()
+                                .fill(palette.vermilion)
+                                .frame(width: 10, height: 2)
+                                .offset(y: -min(max(fillHeight - 1, 0), max(0, trackHeight - 2)))
+                        }
+                    }
+                    .frame(width: 10)
+                }
+            }
+            .contentShape(Rectangle())
+            .hushPointerCursor()
+            .onHover { hovering in
+                withAnimation(stateAnim) {
+                    isHovered = hovering
+                }
+            }
+            .gesture(
+                DragGesture(minimumDistance: 0)
+                    .onChanged { drag in
+                        isDragging = true
+                        onChange(resolvedValue(for: drag.location, in: size))
+                    }
+                    .onEnded { drag in
+                        isDragging = false
+                        onChange(resolvedValue(for: drag.location, in: size))
+                    }
+            )
+            .animation(stateAnim, value: isActive)
+        }
+        .accessibilityAdjustableAction { direction in
+            let step: Float = 0.05
+            switch direction {
+            case .increment:
+                onChange(min(1, value + step))
+            case .decrement:
+                onChange(max(0, value - step))
+            @unknown default:
+                break
+            }
+        }
+    }
+
+    private func resolvedValue(for location: CGPoint, in size: CGSize) -> Float {
+        switch orientation {
+        case .horizontal:
+            guard size.width > 0 else { return 0 }
+            return Float(min(max(location.x / size.width, 0), 1))
+        case .vertical:
+            guard size.height > 0 else { return 0 }
+            return Float(min(max(1.0 - (location.y / size.height), 0), 1))
+        }
     }
 }

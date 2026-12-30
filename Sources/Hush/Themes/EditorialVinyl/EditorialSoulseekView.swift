@@ -9,6 +9,7 @@ public struct EditorialSoulseekView: View {
     public let store: SoulseekStore
     public let hasLibraryFolder: Bool
     public let topClearance: CGFloat
+    public let focusSearchRequestID: Int
 
     @Environment(\.editorialPalette) private var palette
     @Environment(\.l10n) private var l10n
@@ -18,17 +19,20 @@ public struct EditorialSoulseekView: View {
     @State private var dismissedNoShareWarning: Bool = false
     @State private var dismissedLibrarySyncNotice: String?
     @State private var dismissedErrorMessage: String?
+    @State private var qualityInspectionRequest: QualityInspectionRequest?
     @FocusState private var isSearchFocused: Bool
     @FocusState private var isWishFocused: Bool
 
     public init(
         store: SoulseekStore,
         hasLibraryFolder: Bool = true,
-        topClearance: CGFloat = 0
+        topClearance: CGFloat = 0,
+        focusSearchRequestID: Int = 0
     ) {
         self.store = store
         self.hasLibraryFolder = hasLibraryFolder
         self.topClearance = topClearance
+        self.focusSearchRequestID = focusSearchRequestID
     }
 
     public var body: some View {
@@ -58,6 +62,17 @@ public struct EditorialSoulseekView: View {
         .background(palette.canvas)
         .task {
             store.startMonitoring()
+        }
+        .onChange(of: focusSearchRequestID) { _, _ in
+            store.selectedTab = .search
+            isSearchFocused = true
+        }
+        .sheet(item: $qualityInspectionRequest) { req in
+            EditorialQualityReportSheet(request: req) {
+                qualityInspectionRequest = nil
+            }
+            .environment(\.editorialPalette, palette)
+            .environment(\.l10n, l10n)
         }
     }
 
@@ -366,22 +381,7 @@ public struct EditorialSoulseekView: View {
                 }
             }
 
-            HStack(spacing: EditorialVinylSpacing.gutterMD) {
-                Text(l10n.slskProfileHint)
-                    .font(EditorialVinylFont.labelSM(size: 10))
-                    .foregroundStyle(palette.textMuted)
-                    .lineLimit(1)
-                    .truncationMode(.tail)
-
-                Spacer(minLength: EditorialVinylSpacing.gutterSM)
-
-                if !store.rawResults.isEmpty || store.isSearching {
-                    Text(l10n.slskReleasesCount(totalReleases))
-                        .font(EditorialVinylFont.labelSM(size: 10))
-                        .foregroundStyle(palette.textSecondary)
-                        .monospacedDigit()
-                }
-            }
+            searchFilterAndSortSection(totalReleases: totalReleases)
 
             if ranked.isEmpty {
                 searchEmptyState
@@ -438,6 +438,259 @@ public struct EditorialSoulseekView: View {
             Rectangle()
                 .strokeBorder(palette.borderHairline, lineWidth: EditorialVinylSpacing.borderSecondary)
         }
+    }
+
+    // MARK: - Search Filters (Sample Rate / Bit Depth / Clean / Slot / Edition) & Sorting
+
+    private func searchFilterAndSortSection(totalReleases: Int) -> some View {
+        let isRU = l10n.language == .ru
+        let unfilteredCount = store.unfilteredRankedCount
+
+        return VStack(alignment: .leading, spacing: EditorialVinylSpacing.gutterXS + 2) {
+            // Row 1: Sample Rate & Bit-Depth Chips + Exact Frequency Dropdown + Sort Order Menu
+            HStack(spacing: EditorialVinylSpacing.gutterXS) {
+                ScrollView(.horizontal, showsIndicators: false) {
+                    HStack(spacing: EditorialVinylSpacing.gutterXS) {
+                        ForEach(SoulseekSampleRateFilter.quickChips) { rateFilter in
+                            filterChipButton(
+                                title: rateFilter.label(l10n: l10n),
+                                isSelected: store.releaseFilters.sampleRateFilter == rateFilter
+                            ) {
+                                store.releaseFilters.sampleRateFilter = rateFilter
+                            }
+                        }
+
+                        exactSampleRateMenu
+                    }
+                }
+
+                Spacer(minLength: EditorialVinylSpacing.gutterXS)
+
+                releaseSortMenu(isRU: isRU)
+            }
+
+            // Row 2: Practical Audiophile Filters (Free Slot, Verified Clean, Edition, Singles, All Audio) + Count
+            HStack(spacing: EditorialVinylSpacing.gutterXS) {
+                ScrollView(.horizontal, showsIndicators: false) {
+                    HStack(spacing: EditorialVinylSpacing.gutterXS) {
+                        filterChipButton(
+                            title: l10n.slskFilterFreeSlot,
+                            isSelected: store.releaseFilters.freeSlotOnly
+                        ) {
+                            store.releaseFilters.freeSlotOnly.toggle()
+                        }
+
+                        filterChipButton(
+                            title: l10n.slskFilterCleanOnly,
+                            isSelected: store.releaseFilters.verifiedCleanOnly
+                        ) {
+                            store.releaseFilters.verifiedCleanOnly.toggle()
+                        }
+
+                        editionFilterMenu
+
+                        filterChipButton(
+                            title: l10n.slskFilterSingles,
+                            isSelected: store.releaseFilters.includeSingles
+                        ) {
+                            store.releaseFilters.includeSingles.toggle()
+                        }
+
+                        filterChipButton(
+                            title: l10n.slskFilterAllAudio,
+                            isSelected: store.releaseFilters.allowNonFLAC
+                        ) {
+                            store.releaseFilters.allowNonFLAC.toggle()
+                        }
+
+                        if !store.releaseFilters.isDefault {
+                            Button {
+                                store.resetReleaseFilters()
+                            } label: {
+                                HStack(spacing: 4) {
+                                    Image(systemName: "xmark")
+                                        .font(.system(size: 9, weight: .semibold))
+                                    Text(l10n.slskResetFilters)
+                                        .font(EditorialVinylFont.labelSM(size: 10))
+                                }
+                                .foregroundStyle(palette.vermilion)
+                                .padding(.horizontal, EditorialVinylSpacing.gutterSM)
+                                .frame(height: 26)
+                                .overlay {
+                                    Rectangle()
+                                        .strokeBorder(palette.vermilion.opacity(0.65), lineWidth: 1)
+                                }
+                            }
+                            .buttonStyle(EditorialTactileButtonStyle(pressedScale: 0.97))
+                            .hushPointerCursor()
+                        }
+                    }
+                }
+
+                Spacer(minLength: EditorialVinylSpacing.gutterSM)
+
+                if !store.rawResults.isEmpty || store.isSearching {
+                    let countText: String = (!store.releaseFilters.isDefault && unfilteredCount > totalReleases)
+                        ? (isRU ? "\(totalReleases) ИЗ \(unfilteredCount)" : "\(totalReleases) OF \(unfilteredCount)")
+                        : l10n.slskReleasesCount(totalReleases)
+                    Text(countText)
+                        .font(EditorialVinylFont.labelSM(size: 10))
+                        .foregroundStyle(palette.textSecondary)
+                        .monospacedDigit()
+                        .fixedSize()
+                }
+            }
+        }
+        .padding(.vertical, 2)
+    }
+
+    private func filterChipButton(
+        title: String,
+        isSelected: Bool,
+        action: @escaping () -> Void
+    ) -> some View {
+        Button(action: action) {
+            Text(title)
+                .font(EditorialVinylFont.labelSM(size: 10))
+                .foregroundStyle(isSelected ? palette.controlOnFill : palette.textPrimary)
+                .lineLimit(1)
+                .padding(.horizontal, EditorialVinylSpacing.gutterSM + 2)
+                .frame(height: 26)
+                .background(isSelected ? palette.controlFill : palette.canvas)
+                .overlay {
+                    Rectangle()
+                        .strokeBorder(
+                            isSelected ? palette.borderPrimary : palette.borderHairline,
+                            lineWidth: 1
+                        )
+                }
+                .contentShape(Rectangle())
+        }
+        .buttonStyle(EditorialTactileButtonStyle(pressedScale: 0.97))
+        .hushPointerCursor()
+    }
+
+    private var exactSampleRateMenu: some View {
+        let current = store.releaseFilters.sampleRateFilter
+        let isExact = current.isExactRateChoice
+        let title = isExact ? current.label(l10n: l10n) : l10n.slskFilterExactRateMenu
+
+        return Menu {
+            Button {
+                store.releaseFilters.sampleRateFilter = .all
+            } label: {
+                if current == .all {
+                    Label(l10n.slskFilterAllRates, systemImage: "checkmark")
+                } else {
+                    Text(l10n.slskFilterAllRates)
+                }
+            }
+            Divider()
+            ForEach(SoulseekSampleRateFilter.exactRates) { option in
+                Button {
+                    store.releaseFilters.sampleRateFilter = option
+                } label: {
+                    if current == option {
+                        Label(option.label(l10n: l10n), systemImage: "checkmark")
+                    } else {
+                        Text(option.label(l10n: l10n))
+                    }
+                }
+            }
+        } label: {
+            HStack(spacing: 4) {
+                Text(title)
+                    .font(EditorialVinylFont.labelSM(size: 10))
+                    .foregroundStyle(isExact ? palette.controlOnFill : palette.textPrimary)
+                Image(systemName: "chevron.down")
+                    .font(.system(size: 9, weight: .medium))
+                    .foregroundStyle(isExact ? palette.controlOnFill : palette.textMuted)
+            }
+            .padding(.horizontal, EditorialVinylSpacing.gutterSM + 2)
+            .frame(height: 26)
+            .background(isExact ? palette.controlFill : palette.canvas)
+            .overlay {
+                Rectangle()
+                    .strokeBorder(isExact ? palette.borderPrimary : palette.borderHairline, lineWidth: 1)
+            }
+        }
+        .menuStyle(.borderlessButton)
+        .fixedSize()
+    }
+
+    private var editionFilterMenu: some View {
+        let current = store.releaseFilters.editionFilter
+        let isActive = current != .all
+
+        return Menu {
+            ForEach(SoulseekEditionFilter.allCases) { option in
+                Button {
+                    store.releaseFilters.editionFilter = option
+                } label: {
+                    if current == option {
+                        Label(option.label(l10n: l10n), systemImage: "checkmark")
+                    } else {
+                        Text(option.label(l10n: l10n))
+                    }
+                }
+            }
+        } label: {
+            HStack(spacing: 4) {
+                Text(current.label(l10n: l10n))
+                    .font(EditorialVinylFont.labelSM(size: 10))
+                    .foregroundStyle(isActive ? palette.controlOnFill : palette.textPrimary)
+                Image(systemName: "chevron.down")
+                    .font(.system(size: 9, weight: .medium))
+                    .foregroundStyle(isActive ? palette.controlOnFill : palette.textMuted)
+            }
+            .padding(.horizontal, EditorialVinylSpacing.gutterSM + 2)
+            .frame(height: 26)
+            .background(isActive ? palette.controlFill : palette.canvas)
+            .overlay {
+                Rectangle()
+                    .strokeBorder(isActive ? palette.borderPrimary : palette.borderHairline, lineWidth: 1)
+            }
+        }
+        .menuStyle(.borderlessButton)
+        .fixedSize()
+    }
+
+    private func releaseSortMenu(isRU: Bool) -> some View {
+        Menu {
+            ForEach(SoulseekReleaseSortOrder.allCases) { order in
+                Button {
+                    store.releaseSortOrder = order
+                } label: {
+                    if store.releaseSortOrder == order {
+                        Label(order.label(isRU: isRU), systemImage: "checkmark")
+                    } else {
+                        Text(order.label(isRU: isRU))
+                    }
+                }
+            }
+        } label: {
+            HStack(spacing: 5) {
+                Image(systemName: "arrow.up.arrow.down")
+                    .font(.system(size: 9.5, weight: .medium))
+                    .foregroundStyle(palette.textMuted)
+                Text(store.releaseSortOrder.label(isRU: isRU))
+                    .font(EditorialVinylFont.labelSM(size: 10))
+                    .foregroundStyle(palette.textPrimary)
+                    .lineLimit(1)
+                Image(systemName: "chevron.down")
+                    .font(.system(size: 9, weight: .medium))
+                    .foregroundStyle(palette.textMuted)
+            }
+            .padding(.horizontal, EditorialVinylSpacing.gutterSM + 2)
+            .frame(height: 26)
+            .background(palette.surfaceElevated)
+            .overlay {
+                Rectangle()
+                    .strokeBorder(palette.borderPrimary, lineWidth: 1)
+            }
+        }
+        .menuStyle(.borderlessButton)
+        .fixedSize()
     }
 
     private func releaseSection(title: String, cards: [SoulseekReleaseCard]) -> some View {
@@ -505,6 +758,9 @@ public struct EditorialSoulseekView: View {
 
                         if let badge = card.edition.badge {
                             EditorialNumericBadge(badge, inverted: true)
+                        }
+                        if let tag = card.releaseTag {
+                            inlineTag(tag, color: palette.textSecondary)
                         }
                         if card.isIncomplete {
                             inlineTag(l10n.slskIncomplete, color: palette.vermilion)
@@ -896,6 +1152,17 @@ public struct EditorialSoulseekView: View {
             || !store.recentImportReports.isEmpty
 
         return VStack(alignment: .leading, spacing: EditorialVinylSpacing.gutterLG) {
+            HStack(spacing: EditorialVinylSpacing.gutterSM) {
+                Text(l10n.qualityInspectorTitle)
+                    .font(EditorialVinylFont.labelSM(size: 10))
+                    .tracking(0.8)
+                    .foregroundStyle(palette.textMuted)
+                Spacer()
+                EditorialOutlineButton(l10n.qualityInspectFileButton, systemImage: "waveform.badge.magnifyingglass") {
+                    chooseFileOrFolderForQualityInspection()
+                }
+            }
+
             if !hasAnything {
                 emptyBlock(
                     systemImage: "checkmark.shield",
@@ -933,6 +1200,22 @@ public struct EditorialSoulseekView: View {
                                     Text(mismatch)
                                         .font(EditorialVinylFont.labelSM(size: 10))
                                         .foregroundStyle(palette.textMuted)
+                                }
+                                ForEach(report.qualityWarnings, id: \.self) { warning in
+                                    Text(warning)
+                                        .font(EditorialVinylFont.labelSM(size: 10))
+                                        .foregroundStyle(palette.vermilion)
+                                }
+                                HStack {
+                                    Spacer()
+                                    EditorialOutlineButton("DR / СПЕКТР") {
+                                        qualityInspectionRequest = QualityInspectionRequest(
+                                            title: report.albumTitle,
+                                            subtitle: report.artist,
+                                            targetURL: URL(fileURLWithPath: report.destinationPath),
+                                            isDirectory: true
+                                        )
+                                    }
                                 }
                             }
                             .padding(EditorialVinylSpacing.gutterMD)
@@ -1038,6 +1321,13 @@ public struct EditorialSoulseekView: View {
                 .disabled(!hasLibraryFolder)
                 EditorialOutlineButton(l10n.slskInFinder) {
                     store.revealInFinder(path: item.stagedFolderPath)
+                }
+                EditorialOutlineButton("DR / СПЕКТР") {
+                    qualityInspectionRequest = QualityInspectionRequest(
+                        title: item.displayName,
+                        targetURL: URL(fileURLWithPath: item.stagedFolderPath),
+                        isDirectory: true
+                    )
                 }
                 EditorialOutlineButton(l10n.slskDelete) {
                     Task { await store.deleteQuarantined(item) }
@@ -1154,5 +1444,22 @@ public struct EditorialSoulseekView: View {
             Rectangle()
                 .strokeBorder(palette.borderHairline, lineWidth: EditorialVinylSpacing.borderSecondary)
         }
+    }
+
+    private func chooseFileOrFolderForQualityInspection() {
+        let panel = NSOpenPanel()
+        panel.canChooseFiles = true
+        panel.canChooseDirectories = true
+        panel.allowsMultipleSelection = false
+        panel.prompt = l10n.language == .ru ? "Проверить" : "Inspect"
+        guard panel.runModal() == .OK, let url = panel.url else { return }
+        var isDir: ObjCBool = false
+        _ = FileManager.default.fileExists(atPath: url.path, isDirectory: &isDir)
+        qualityInspectionRequest = QualityInspectionRequest(
+            title: url.lastPathComponent,
+            subtitle: url.deletingLastPathComponent().lastPathComponent,
+            targetURL: url,
+            isDirectory: isDir.boolValue
+        )
     }
 }

@@ -15,9 +15,14 @@ public struct SoulseekImportReport: Identifiable, Equatable, Sendable {
     public let hasCover: Bool
     public let destinationPath: String
     public let tagMismatches: [String]
+    public let qualitySummary: String?
+    public let qualityWarnings: [String]
 
     public var summaryLine: String {
         let coverPart = hasCover ? "обложка есть" : "Без обложки"
+        if let qualitySummary, !qualitySummary.isEmpty {
+            return "\(albumTitle) добавлен: \(trackCount) треков, \(formatSummary), \(coverPart) · \(qualitySummary)"
+        }
         return "\(albumTitle) добавлен: \(trackCount) треков, \(formatSummary), \(coverPart)"
     }
 
@@ -29,7 +34,9 @@ public struct SoulseekImportReport: Identifiable, Equatable, Sendable {
         formatSummary: String,
         hasCover: Bool,
         destinationPath: String,
-        tagMismatches: [String] = []
+        tagMismatches: [String] = [],
+        qualitySummary: String? = nil,
+        qualityWarnings: [String] = []
     ) {
         self.id = id
         self.albumTitle = albumTitle
@@ -39,6 +46,8 @@ public struct SoulseekImportReport: Identifiable, Equatable, Sendable {
         self.hasCover = hasCover
         self.destinationPath = destinationPath
         self.tagMismatches = tagMismatches
+        self.qualitySummary = qualitySummary
+        self.qualityWarnings = qualityWarnings
     }
 }
 
@@ -709,6 +718,22 @@ public final class SoulseekLibraryImporter: Sendable {
         try? fm.removeItem(at: stagedURL)
         removeQuarantineRecordsMatching(path: stagedURL.path)
 
+        // Non-destructive DSP audio quality inspection on the imported destination folder.
+        let qualityCheck = AudioQualityInspector.inspectFolder(at: destinationURL, maxTracks: 3)
+        let qualitySummary: String?
+        if qualityCheck.overallVerdict != .inconclusive {
+            var parts = [qualityCheck.overallVerdict.shortBadge(isRU: true)]
+            if let avgDR = qualityCheck.averageDR {
+                parts.append(String(format: "DR%02d", avgDR))
+            }
+            qualitySummary = parts.joined(separator: " · ")
+        } else {
+            qualitySummary = nil
+        }
+        let qualityWarnings = qualityCheck.trackReports
+            .filter { $0.verdict.isSuspicious }
+            .map { "\($0.fileName): \($0.verdict.explanation(isRU: true))" }
+
         let report = SoulseekImportReport(
             albumTitle: albumTitle,
             artist: albumArtist,
@@ -716,7 +741,9 @@ public final class SoulseekLibraryImporter: Sendable {
             formatSummary: formatSummary,
             hasCover: selectedCover != nil,
             destinationPath: destinationURL.path,
-            tagMismatches: tagMismatches
+            tagMismatches: tagMismatches,
+            qualitySummary: qualitySummary,
+            qualityWarnings: qualityWarnings
         )
         return .imported(report)
     }

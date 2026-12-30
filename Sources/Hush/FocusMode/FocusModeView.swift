@@ -343,6 +343,8 @@ public struct FocusModeView: View {
         switch playerStore.audioDiagnostics.status {
         case .bitPerfect, .pure:
             return HushColors.accentPrimary
+        case .dspActive:
+            return HushColors.accentPrimary
         case .shared, .inactive:
             return HushColors.textTertiary
         case .resampling:

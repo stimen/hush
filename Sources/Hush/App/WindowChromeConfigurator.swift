@@ -185,7 +185,7 @@ public struct WindowChromeConfigurator: NSViewRepresentable {
             for type in buttonTypes {
                 if let button = window.standardWindowButton(type) {
                     button.isHidden = hideStandardWindowButtons
-                    button.isEnabled = !hideStandardWindowButtons
+                    button.isEnabled = true
                 }
             }
         }

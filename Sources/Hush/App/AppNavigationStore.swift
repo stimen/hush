@@ -26,12 +26,17 @@ public final class AppNavigationStore {
     public var toggleFocusRequestID: Int = 0
     public var dismissFocusRequestID: Int = 0
     public var toggleLyricsRequestID: Int = 0
+    public var focusSearchRequestID: Int = 0
     public var requestedScreen: EditorialVinylScreen?
     public var screenRequestID: Int = 0
 
     public func requestScreen(_ screen: EditorialVinylScreen) {
         requestedScreen = screen
         screenRequestID += 1
+    }
+
+    public func requestFind() {
+        focusSearchRequestID += 1
     }
 
     public init() {}

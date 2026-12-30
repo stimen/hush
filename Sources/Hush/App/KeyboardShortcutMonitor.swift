@@ -14,6 +14,7 @@ public struct KeyboardShortcutMonitor: NSViewRepresentable {
     public let onNext: () -> Void
     public let onToggleFocusMode: () -> Void
     public let onToggleLyrics: () -> Void
+    public let onFind: () -> Void
 
     public init(
         onSpace: @escaping () -> Void,
@@ -24,7 +25,8 @@ public struct KeyboardShortcutMonitor: NSViewRepresentable {
         onPrevious: @escaping () -> Void,
         onNext: @escaping () -> Void,
         onToggleFocusMode: @escaping () -> Void = {},
-        onToggleLyrics: @escaping () -> Void = {}
+        onToggleLyrics: @escaping () -> Void = {},
+        onFind: @escaping () -> Void = {}
     ) {
         self.onSpace = onSpace
         self.onEscape = onEscape
@@ -35,6 +37,7 @@ public struct KeyboardShortcutMonitor: NSViewRepresentable {
         self.onNext = onNext
         self.onToggleFocusMode = onToggleFocusMode
         self.onToggleLyrics = onToggleLyrics
+        self.onFind = onFind
     }
 
     public func makeCoordinator() -> Coordinator {
@@ -214,6 +217,14 @@ public struct KeyboardShortcutMonitor: NSViewRepresentable {
             if matchesKey("l", ansiKeyCode: 37, characters: characters, keyCode: keyCode) {
                 if !isARepeat {
                     monitorView.onToggleLyrics()
+                }
+                return true
+            }
+
+            // ⌘F — Instant Search
+            if matchesKey("f", ansiKeyCode: 3, characters: characters, keyCode: keyCode) {
+                if !isARepeat {
+                    monitorView.onFind()
                 }
                 return true
             }

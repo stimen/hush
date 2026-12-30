@@ -266,7 +266,7 @@ public struct MiniPlayerBar: View {
             return HushColors.statusWarning
         }
         switch playerStore.audioDiagnostics.status {
-        case .bitPerfect, .pure:
+        case .bitPerfect, .pure, .dspActive:
             return HushColors.accentPrimary
         case .shared, .inactive:
             return (isAudioPathPopoverPresented || isOutputDeviceHovered)

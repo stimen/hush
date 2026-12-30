@@ -27,7 +27,10 @@ let package = Package(
                 .linkedFramework("AVFoundation"),
                 .linkedFramework("CoreAudio"),
                 .linkedFramework("AudioToolbox"),
-                .linkedFramework("MediaPlayer")
+                .linkedFramework("MediaPlayer"),
+                .linkedFramework("Accelerate"),
+                .linkedFramework("IOKit"),
+                .linkedFramework("CoreServices")
             ]
         ),
         .testTarget(

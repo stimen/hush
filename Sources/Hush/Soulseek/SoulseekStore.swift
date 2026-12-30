@@ -27,12 +27,34 @@ public final class SoulseekStore {
     public private(set) var engineState: SoulseekEngineState = .checking
     public var searchQuery: String = ""
     public var filters: SoulseekSearchFilters = SoulseekSearchFilters()
+    public var releaseFilters: SoulseekReleaseFilterOptions = SoulseekReleaseFilterOptions()
+    public var releaseSortOrder: SoulseekReleaseSortOrder = .smart
     public private(set) var rawResults: [SoulseekSearchFile] = []
     public var groupedResults: [SoulseekAlbumResult] {
         SoulseekResultGrouper.group(rawResults, filters: filters)
     }
+    public var unfilteredRankedCount: Int {
+        SoulseekSearchRanker.rank(
+            rawResults,
+            query: searchQuery,
+            includeSingles: releaseFilters.includeSingles,
+            filterOptions: SoulseekReleaseFilterOptions(
+                includeSingles: releaseFilters.includeSingles,
+                allowNonFLAC: releaseFilters.allowNonFLAC
+            )
+        ).allCards.count
+    }
     public var rankedResults: SoulseekRankedResults {
-        SoulseekSearchRanker.rank(rawResults, query: searchQuery)
+        SoulseekSearchRanker.rank(
+            rawResults,
+            query: searchQuery,
+            filterOptions: releaseFilters,
+            sortOrder: releaseSortOrder
+        )
+    }
+
+    public func resetReleaseFilters() {
+        releaseFilters = SoulseekReleaseFilterOptions()
     }
     public private(set) var quarantineItems: [SoulseekQuarantineItem] = []
     public private(set) var duplicateConflicts: [SoulseekDuplicateConflict] = []

@@ -17,7 +17,7 @@ public struct EditorialVinylShellView: View {
 
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.colorScheme) private var colorScheme
-    @Environment(\.openSettings) private var openSettings
+    @Environment(\.openWindow) private var openWindow
     @Namespace private var artworkNamespace
 
     @State private var activeScreen: EditorialVinylScreen = .archive
@@ -171,7 +171,7 @@ public struct EditorialVinylShellView: View {
                         navigate(to: screen)
                     },
                     onOpenSettings: {
-                        openSettings()
+                        openWindow(id: "settings")
                     }
                 )
 
@@ -269,6 +269,9 @@ public struct EditorialVinylShellView: View {
                         lyricsStore.loadLyricsIfNeeded(for: track)
                     }
                     navigate(to: activeScreen == .lyrics ? .focus : .lyrics)
+                },
+                onFind: {
+                    navStore.requestFind()
                 }
             )
             .frame(width: 0, height: 0)
@@ -341,6 +344,14 @@ public struct EditorialVinylShellView: View {
                 navigate(to: .archive)
             }
         }
+        .onChange(of: navStore.focusSearchRequestID) { _, _ in
+            if activeScreen == .soulseek {
+                soulseekStore.selectedTab = .search
+            } else if activeScreen != .archive {
+                navStore.returnToAlbums()
+                navigate(to: .archive)
+            }
+        }
     }
 
     // MARK: - Active Screen Viewport
@@ -354,6 +365,7 @@ public struct EditorialVinylShellView: View {
                 playerStore: playerStore,
                 artworkNamespace: artworkNamespace,
                 topClearance: topClearance,
+                focusSearchRequestID: navStore.focusSearchRequestID,
                 onSelectAlbum: { album in
                     navStore.openAlbum(album)
                     navigate(to: .sleeve)
@@ -446,7 +458,8 @@ public struct EditorialVinylShellView: View {
             EditorialSoulseekView(
                 store: soulseekStore,
                 hasLibraryFolder: libraryStore.folderURL != nil,
-                topClearance: topClearance
+                topClearance: topClearance,
+                focusSearchRequestID: navStore.focusSearchRequestID
             )
         }
     }

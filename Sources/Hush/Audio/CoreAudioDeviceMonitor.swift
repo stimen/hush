@@ -42,7 +42,7 @@ public final class CoreAudioDeviceMonitor {
             }
         }
         listenerGuard = HardwareListenerGuard(backend: backend, token: token)
-        backend.watchDevice(activeOutputDevice?.deviceID)
+        backend.watchDevice(activeOutputDevice?.deviceID, for: token)
     }
 
     public func stopMonitoring() {
@@ -83,7 +83,7 @@ public final class CoreAudioDeviceMonitor {
         let resolvedName: String
 
         if let uid = selectedDeviceUID {
-            if let matched = devices.first(where: { $0.uid == uid }) {
+            if let matched = devices.first(where: { $0.uid == uid && $0.isAlive }) {
                 resolvedDevice = matched
                 disconnected = false
                 rememberedSelectedDeviceName = matched.name
@@ -94,7 +94,8 @@ public final class CoreAudioDeviceMonitor {
                 resolvedName = rememberedSelectedDeviceName ?? "Disconnected Output"
             }
         } else {
-            let defaultDevice = devices.first(where: { $0.isDefaultOutput }) ?? backend.defaultOutputDevice()
+            let defaultDevice = devices.first(where: { $0.isDefaultOutput && $0.isAlive })
+                ?? backend.defaultOutputDevice().flatMap { $0.isAlive ? $0 : nil }
             resolvedDevice = defaultDevice
             disconnected = false
             resolvedName = defaultDevice?.name ?? "System Output"
@@ -110,7 +111,9 @@ public final class CoreAudioDeviceMonitor {
             currentOutputDeviceName = resolvedName
         }
 
-        backend.watchDevice(resolvedDevice?.deviceID)
+        if let token = listenerGuard?.activeToken() {
+            backend.watchDevice(resolvedDevice?.deviceID, for: token)
+        }
     }
 
     /// Queries CoreAudio for the human-readable name of the current default output device.
@@ -135,6 +138,10 @@ private final class HardwareListenerGuard: @unchecked Sendable {
         self.token = token
     }
 
+    func activeToken() -> UUID? {
+        lock.withLock { token }
+    }
+
     func stop() {
         let existingToken = lock.withLock { () -> UUID? in
             let current = token
@@ -142,7 +149,7 @@ private final class HardwareListenerGuard: @unchecked Sendable {
             return current
         }
         guard let existingToken else { return }
-        backend.watchDevice(nil)
+        backend.watchDevice(nil, for: existingToken)
         backend.removeHardwareListener(existingToken)
     }
 

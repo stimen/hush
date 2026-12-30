@@ -11,14 +11,21 @@ public struct EditorialLibraryArchiveView: View {
     public let playerStore: PlayerStore
     public let artworkNamespace: Namespace.ID
     public let topClearance: CGFloat
+    public let focusSearchRequestID: Int
     public let onSelectAlbum: (Album) -> Void
     public let onOpenFocusMode: () -> Void
 
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.editorialPalette) private var palette
     @Environment(\.l10n) private var l10n
+    @State private var subMode: EditorialArchiveSubMode = .albums
     @State private var selectedGenre: String? = nil
     @State private var searchQuery: String = ""
+    @State private var cachedGenres: [String] = []
+    @State private var cachedFilteredAlbums: [Album] = []
+    @State private var cachedFilteredArtists: [LibraryArtistSummary] = []
+    @State private var cachedFilteredTracks: [Track] = []
+    @State private var qualityInspectionRequest: QualityInspectionRequest?
     @FocusState private var isSearchFocused: Bool
 
     public init(
@@ -26,6 +33,7 @@ public struct EditorialLibraryArchiveView: View {
         playerStore: PlayerStore,
         artworkNamespace: Namespace.ID,
         topClearance: CGFloat = 20,
+        focusSearchRequestID: Int = 0,
         onSelectAlbum: @escaping (Album) -> Void,
         onOpenFocusMode: @escaping () -> Void
     ) {
@@ -33,6 +41,7 @@ public struct EditorialLibraryArchiveView: View {
         self.playerStore = playerStore
         self.artworkNamespace = artworkNamespace
         self.topClearance = topClearance
+        self.focusSearchRequestID = focusSearchRequestID
         self.onSelectAlbum = onSelectAlbum
         self.onOpenFocusMode = onOpenFocusMode
     }
@@ -40,30 +49,62 @@ public struct EditorialLibraryArchiveView: View {
     // MARK: - Derived Catalog Data
 
     private var availableGenres: [String] {
-        EditorialVinylFormatting.normalizedGenreCatalog(from: libraryStore.albums)
+        cachedGenres
     }
 
     private var filteredAlbums: [Album] {
+        cachedFilteredAlbums
+    }
+
+    private func recomputeGenresAndFilter() {
+        let updatedGenres = EditorialVinylFormatting.normalizedGenreCatalog(from: libraryStore.albums)
+        cachedGenres = updatedGenres
+        if let selectedGenre {
+            let targetKey = EditorialVinylFormatting.genreDedupKey(selectedGenre)
+            if !updatedGenres.contains(where: { EditorialVinylFormatting.genreDedupKey($0) == targetKey }) {
+                self.selectedGenre = nil
+            }
+        }
+        recomputeFilteredAlbums()
+    }
+
+    private func recomputeFilteredAlbums() {
         let query = searchQuery.trimmingCharacters(in: .whitespacesAndNewlines)
+        let activeGenre = selectedGenre
 
-        return libraryStore.sortedAlbums.filter { album in
-            if let selectedGenre {
-                guard EditorialVinylFormatting.albumMatchesGenre(album, selectedGenre: selectedGenre) else {
-                    return false
+        if query.isEmpty {
+            if let activeGenre {
+                let genreAlbums = libraryStore.sortedAlbums.filter {
+                    EditorialVinylFormatting.albumMatchesGenre($0, selectedGenre: activeGenre)
                 }
+                let subIndex = LibrarySearchIndex(albums: genreAlbums)
+                cachedFilteredAlbums = genreAlbums
+                cachedFilteredArtists = subIndex.artists
+                cachedFilteredTracks = subIndex.allTracks
+            } else {
+                cachedFilteredAlbums = libraryStore.sortedAlbums
+                cachedFilteredArtists = libraryStore.artists
+                cachedFilteredTracks = libraryStore.allTracks
             }
+            return
+        }
 
-            guard !query.isEmpty else { return true }
-
-            if album.title.localizedCaseInsensitiveContains(query) { return true }
-            if album.artist.localizedCaseInsensitiveContains(query) { return true }
-            if EditorialVinylFormatting.normalizedGenres(from: album.genre).contains(where: {
-                $0.localizedCaseInsensitiveContains(query)
-            }) {
-                return true
+        // Fast `< 16 ms` indexed query across 10k+ tracks, albums, and artists.
+        let searchHits = libraryStore.search(query)
+        if let activeGenre {
+            let matchingAlbums = searchHits.albums.filter {
+                EditorialVinylFormatting.albumMatchesGenre($0, selectedGenre: activeGenre)
             }
-            if let year = album.year, String(year).localizedCaseInsensitiveContains(query) { return true }
-            return false
+            let allowedAlbumIDs = Set(matchingAlbums.map(\.id))
+            cachedFilteredAlbums = matchingAlbums
+            cachedFilteredTracks = searchHits.tracks.filter { allowedAlbumIDs.contains($0.albumID) }
+            cachedFilteredArtists = searchHits.artists.filter { artist in
+                artist.albums.contains(where: { allowedAlbumIDs.contains($0.id) })
+            }
+        } else {
+            cachedFilteredAlbums = searchHits.albums
+            cachedFilteredArtists = searchHits.artists
+            cachedFilteredTracks = searchHits.tracks
         }
     }
 
@@ -99,13 +140,35 @@ public struct EditorialLibraryArchiveView: View {
             .background(palette.canvas)
         }
         .background(palette.canvas)
-        .onChange(of: availableGenres) { _, updatedGenres in
-            if let selectedGenre {
-                let targetKey = EditorialVinylFormatting.genreDedupKey(selectedGenre)
-                if !updatedGenres.contains(where: { EditorialVinylFormatting.genreDedupKey($0) == targetKey }) {
-                    self.selectedGenre = nil
-                }
+        .onAppear {
+            recomputeGenresAndFilter()
+        }
+        .onChange(of: libraryStore.albums.count) { _, _ in
+            recomputeGenresAndFilter()
+        }
+        .onChange(of: libraryStore.scanState) { _, newState in
+            if case .ready = newState {
+                recomputeGenresAndFilter()
             }
+        }
+        .onChange(of: libraryStore.sortOrder) { _, _ in
+            recomputeFilteredAlbums()
+        }
+        .onChange(of: selectedGenre) { _, _ in
+            recomputeFilteredAlbums()
+        }
+        .onChange(of: searchQuery) { _, _ in
+            recomputeFilteredAlbums()
+        }
+        .onChange(of: focusSearchRequestID) { _, _ in
+            isSearchFocused = true
+        }
+        .sheet(item: $qualityInspectionRequest) { req in
+            EditorialQualityReportSheet(request: req) {
+                qualityInspectionRequest = nil
+            }
+            .environment(\.editorialPalette, palette)
+            .environment(\.l10n, l10n)
         }
     }
 
@@ -128,31 +191,26 @@ public struct EditorialLibraryArchiveView: View {
                 }
             }
 
-            // Hairline-divided Genre Filters, Sort Menu & Flat Search Input
+            // Hairline-divided Sub-Mode Tabs (Albums / Artists / Songs), Genre Filters, Sort & Instant Search (⌘F)
             VStack(alignment: .leading, spacing: EditorialVinylSpacing.gutterSM) {
                 Rectangle()
                     .fill(palette.borderHairline)
                     .frame(height: EditorialVinylSpacing.borderSecondary)
 
-                if isCompactHeader {
-                    VStack(alignment: .leading, spacing: EditorialVinylSpacing.gutterSM) {
-                        genreFilterStrip
-                        HStack(spacing: EditorialVinylSpacing.gutterSM) {
-                            sortMenu
-                            searchField
-                        }
-                    }
-                } else {
-                    HStack(alignment: .center, spacing: EditorialVinylSpacing.gutterMD) {
-                        genreFilterStrip
-                            .frame(maxWidth: .infinity, alignment: .leading)
+                HStack(spacing: EditorialVinylSpacing.gutterSM) {
+                    archiveSubModeStrip
 
-                        HStack(spacing: EditorialVinylSpacing.gutterSM) {
-                            sortMenu
-                            searchField
-                                .frame(width: 248)
-                        }
+                    Spacer(minLength: EditorialVinylSpacing.gutterSM)
+
+                    if subMode == .albums {
+                        sortMenu
                     }
+                    searchField
+                        .frame(width: isCompactHeader ? 210 : 284)
+                }
+
+                if !availableGenres.isEmpty {
+                    genreFilterStrip
                 }
             }
         }
@@ -228,6 +286,49 @@ public struct EditorialLibraryArchiveView: View {
             .menuStyle(.borderlessButton)
             .fixedSize()
             .help("Manage local music folder")
+        }
+    }
+
+    private var archiveSubModeStrip: some View {
+        HStack(spacing: EditorialVinylSpacing.gutterXS) {
+            ForEach(EditorialArchiveSubMode.allCases) { mode in
+                let isSelected = subMode == mode
+                let count: Int = {
+                    switch mode {
+                    case .albums: return cachedFilteredAlbums.count
+                    case .artists: return cachedFilteredArtists.count
+                    case .songs: return cachedFilteredTracks.count
+                    }
+                }()
+
+                Button {
+                    withAnimation(EditorialVinylMotion.animation(EditorialVinylMotion.stateChange, reduceMotion: reduceMotion)) {
+                        subMode = mode
+                    }
+                } label: {
+                    HStack(spacing: 6) {
+                        Text(mode.title(l10n: l10n))
+                            .editorialLabelSM()
+                        Text("\(count)")
+                            .font(EditorialVinylFont.labelSM(size: 10))
+                            .monospacedDigit()
+                            .foregroundStyle(isSelected ? palette.vermilion : palette.textMuted)
+                    }
+                    .foregroundStyle(isSelected ? palette.controlOnFill : palette.textPrimary)
+                    .padding(.horizontal, EditorialVinylSpacing.gutterMD)
+                    .frame(height: 30)
+                    .background(isSelected ? palette.controlFill : palette.canvas)
+                    .overlay {
+                        Rectangle()
+                            .strokeBorder(
+                                isSelected ? palette.controlFill : palette.borderPrimary,
+                                lineWidth: EditorialVinylSpacing.borderSecondary
+                            )
+                    }
+                }
+                .buttonStyle(EditorialTactileButtonStyle(pressedScale: 0.97))
+                .hushPointerCursor()
+            }
         }
     }
 
@@ -314,7 +415,7 @@ public struct EditorialLibraryArchiveView: View {
                 .font(.system(size: 12, weight: .medium))
                 .foregroundStyle(isSearchFocused ? palette.textPrimary : palette.textMuted)
 
-            TextField(l10n.searchPlaceholder, text: $searchQuery)
+            TextField(l10n.instantSearchPlaceholder, text: $searchQuery)
                 .textFieldStyle(.plain)
                 .editorialLabelSM()
                 .foregroundStyle(palette.textPrimary)
@@ -380,7 +481,7 @@ public struct EditorialLibraryArchiveView: View {
                 }
             )
             .frame(maxWidth: .infinity, minHeight: 340, alignment: .center)
-        } else if filteredAlbums.isEmpty {
+        } else if currentModeIsEmpty {
             EditorialEmptyStateView(
                 catalogTag: "00",
                 title: l10n.archiveFilteredTitle,
@@ -393,7 +494,35 @@ public struct EditorialLibraryArchiveView: View {
             )
             .frame(maxWidth: .infinity, minHeight: 340, alignment: .center)
         } else {
-            catalogGrid
+            switch subMode {
+            case .albums:
+                catalogGrid
+            case .artists:
+                EditorialLibraryArtistsView(
+                    artists: cachedFilteredArtists,
+                    libraryStore: libraryStore,
+                    playerStore: playerStore,
+                    onSelectAlbum: onSelectAlbum,
+                    onInspectQuality: { req in qualityInspectionRequest = req }
+                )
+            case .songs:
+                EditorialLibrarySongsView(
+                    baseTracks: cachedFilteredTracks,
+                    isSearchActive: !searchQuery.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
+                    libraryStore: libraryStore,
+                    playerStore: playerStore,
+                    onSelectAlbum: onSelectAlbum,
+                    onInspectQuality: { req in qualityInspectionRequest = req }
+                )
+            }
+        }
+    }
+
+    private var currentModeIsEmpty: Bool {
+        switch subMode {
+        case .albums: return cachedFilteredAlbums.isEmpty
+        case .artists: return cachedFilteredArtists.isEmpty
+        case .songs: return cachedFilteredTracks.isEmpty
         }
     }
 
@@ -481,7 +610,8 @@ public struct EditorialLibraryArchiveView: View {
                         onOpenFocusMode()
                     },
                     onChooseCustomArtwork: { libraryStore.chooseCustomArtwork(for: album) },
-                    onRemoveCustomArtwork: { libraryStore.removeCustomArtwork(for: album) }
+                    onRemoveCustomArtwork: { libraryStore.removeCustomArtwork(for: album) },
+                    onInspectQuality: { qualityInspectionRequest = .forAlbum(album) }
                 )
             }
         }
@@ -585,6 +715,7 @@ private struct EditorialSleeveCard: View {
     let onOpenFocusMode: () -> Void
     let onChooseCustomArtwork: () -> Void
     let onRemoveCustomArtwork: () -> Void
+    let onInspectQuality: () -> Void
 
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.editorialPalette) private var palette
@@ -703,9 +834,7 @@ private struct EditorialSleeveCard: View {
                 .frame(height: EditorialVinylSpacing.borderSecondary)
         }
         .onHover { hovering in
-            withAnimation(EditorialVinylMotion.animation(EditorialVinylMotion.stateChange, reduceMotion: reduceMotion)) {
-                isCardHovered = hovering
-            }
+            isCardHovered = hovering
         }
         .contextMenu {
             Button(l10n.menuOpenAlbum, action: onSelect)
@@ -718,6 +847,8 @@ private struct EditorialSleeveCard: View {
             if hasCustomArtwork {
                 Button(l10n.menuRemoveCustomArtwork, role: .destructive, action: onRemoveCustomArtwork)
             }
+            Divider()
+            Button(l10n.menuInspectQuality, action: onInspectQuality)
         }
     }
 
@@ -759,9 +890,7 @@ private struct EditorialSleeveCard: View {
         .buttonStyle(EditorialTactileButtonStyle(pressedScale: 0.96))
         .hushPointerCursor()
         .onHover { hovering in
-            withAnimation(EditorialVinylMotion.animation(EditorialVinylMotion.stateChange, reduceMotion: reduceMotion)) {
-                isCueHovered = hovering
-            }
+            isCueHovered = hovering
         }
         .accessibilityLabel("\(label) \(album.title)")
     }

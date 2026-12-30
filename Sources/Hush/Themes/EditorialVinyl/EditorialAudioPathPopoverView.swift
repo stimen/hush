@@ -9,6 +9,7 @@ public struct EditorialAudioPathPopoverView: View {
 
     @Environment(\.editorialPalette) private var palette
     @Environment(\.l10n) private var l10n
+    @Environment(\.openWindow) private var openWindow
 
     public init(playerStore: PlayerStore) {
         self.playerStore = playerStore
@@ -29,6 +30,10 @@ public struct EditorialAudioPathPopoverView: View {
             editorialDivider
 
             pureAudioControlsSection
+
+            editorialDivider
+
+            equalizerQuickSection
         }
         .padding(EditorialVinylSpacing.gutterMD)
         .frame(width: 356, alignment: .leading)
@@ -94,7 +99,7 @@ public struct EditorialAudioPathPopoverView: View {
 
     private var statusBadge: some View {
         let isHighlighted = !playerStore.isSelectedDeviceDisconnected
-            && (diagnostics.status == .bitPerfect || diagnostics.status == .pure)
+            && (diagnostics.status == .bitPerfect || diagnostics.status == .pure || diagnostics.status == .dspActive)
         let isWarning = playerStore.isSelectedDeviceDisconnected || diagnostics.status == .resampling
 
         let bgColor: Color = {
@@ -293,6 +298,91 @@ public struct EditorialAudioPathPopoverView: View {
             }
         }
     }
+
+    // MARK: - 4. Equalizer Quick Controls
+
+    private var equalizerQuickSection: some View {
+        let eqStore = playerStore.equalizerStore
+        let isEQOn = eqStore.profile.isEnabled
+        let isHWActive = !isEQOn && eqStore.profile.hardwareActivePresetName != nil
+        let modeBadge: String = {
+            if isEQOn { return l10n.eqSoftwareDSP }
+            if isHWActive { return l10n.eqHardwareDAC }
+            return l10n.eqBypassed
+        }()
+
+        return VStack(alignment: .leading, spacing: 8) {
+            HStack(alignment: .center, spacing: 8) {
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(l10n.eqTitle)
+                        .font(EditorialVinylFont.labelSM(size: 10))
+                        .tracking(1.1)
+                        .foregroundStyle(palette.textMuted)
+
+                    Text("\(modeBadge) · \(eqStore.selectedPresetName.uppercased())")
+                        .font(EditorialVinylFont.labelSM(size: 10))
+                        .foregroundStyle(isEQOn || isHWActive ? palette.textPrimary : palette.textSecondary)
+                        .lineLimit(1)
+                        .truncationMode(.tail)
+                }
+
+                Spacer(minLength: 8)
+
+                EditorialModeToggleButton(
+                    isOn: isEQOn,
+                    isDisabled: false,
+                    accessibilityTitle: l10n.eqTitle
+                ) {
+                    eqStore.toggleEnabled()
+                }
+            }
+
+            HStack(spacing: 8) {
+                Menu {
+                    ForEach(eqStore.allPresets) { preset in
+                        Button(preset.name) {
+                            eqStore.applyPreset(preset)
+                        }
+                    }
+                } label: {
+                    HStack(spacing: 4) {
+                        Text(eqStore.selectedPresetName.uppercased())
+                            .font(EditorialVinylFont.labelSM(size: 9))
+                            .tracking(0.6)
+                            .lineLimit(1)
+                            .truncationMode(.tail)
+                        Spacer(minLength: 4)
+                        Image(systemName: "chevron.down")
+                            .font(.system(size: 8, weight: .semibold))
+                    }
+                    .foregroundStyle(palette.textPrimary)
+                    .padding(.horizontal, 8)
+                    .frame(height: 24)
+                    .background(palette.canvas)
+                    .overlay {
+                        Rectangle()
+                            .strokeBorder(palette.borderHairline, lineWidth: EditorialVinylSpacing.borderSecondary)
+                    }
+                }
+                .menuStyle(.borderlessButton)
+
+                Button {
+                    HushPreferences.shared.selectedSettingsTabRaw = HushSettingsTab.equalizer.rawValue
+                    openWindow(id: "settings")
+                } label: {
+                    Text(l10n.eqOpenInSettings)
+                        .font(EditorialVinylFont.labelSM(size: 9))
+                        .tracking(0.8)
+                        .foregroundStyle(palette.controlOnFill)
+                        .padding(.horizontal, 9)
+                        .frame(height: 24)
+                        .background(palette.controlFill)
+                }
+                .buttonStyle(EditorialTactileButtonStyle(pressedScale: 0.97))
+                .hushPointerCursor()
+            }
+        }
+    }
 }
 
 // MARK: - Subviews
@@ -307,6 +397,7 @@ private struct EditorialOutputDeviceRow: View {
 
     @Environment(\.editorialPalette) private var palette
     @Environment(\.l10n) private var l10n
+    @Environment(\.openWindow) private var openWindow
     @State private var isHovered: Bool = false
 
     private var rowBackground: Color {
@@ -387,6 +478,7 @@ private struct EditorialModeToggleButton: View {
 
     @Environment(\.editorialPalette) private var palette
     @Environment(\.l10n) private var l10n
+    @Environment(\.openWindow) private var openWindow
 
     var body: some View {
         Button(action: action) {

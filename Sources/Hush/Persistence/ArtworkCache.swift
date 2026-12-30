@@ -25,6 +25,8 @@ public final class ArtworkCache {
     @ObservationIgnored private var sourcesByKey: [String: ArtworkSource] = [:]
     @ObservationIgnored private var inFlightLoads: [String: Task<CGImage?, Never>] = [:]
     @ObservationIgnored private var cachedPixelSizesByKey: [String: Set<Int>] = [:]
+    @ObservationIgnored private var digestHexByKey: [String: String] = [:]
+    @ObservationIgnored private let decodeLimiter = ArtworkDecodeLimiter(maxConcurrent: 6)
 
     private static let standardPixelSizes: [Int] = [44, 120, 128, 240, 440, 512, 960]
 
@@ -39,7 +41,7 @@ public final class ArtworkCache {
                 .appendingPathComponent("Artwork", isDirectory: true)
         }
 
-        memoryCache.countLimit = 400
+        memoryCache.countLimit = 600
         memoryCache.totalCostLimit = 256 * 1024 * 1024
     }
 
@@ -84,7 +86,7 @@ public final class ArtworkCache {
 
         for size in sizesToPurge {
             memoryCache.removeObject(forKey: Self.memoryKey(forKey: key, pixelSize: size))
-            let diskURL = Self.diskCacheURL(directory: diskDirectoryURL, key: key, pixelSize: size)
+            let diskURL = cachedDiskURL(forKey: key, pixelSize: size)
             try? FileManager.default.removeItem(at: diskURL)
         }
 
@@ -109,6 +111,7 @@ public final class ArtworkCache {
         cachedPixelSizesByKey.removeAll()
         sourcesByKey.removeAll()
         revisionByKey.removeAll()
+        digestHexByKey.removeAll()
         let dir = diskDirectoryURL
         Task.detached(priority: .utility) {
             try? FileManager.default.removeItem(at: dir)
@@ -143,10 +146,14 @@ public final class ArtworkCache {
         }
 
         let source = sourcesByKey[key]
-        let diskURL = Self.diskCacheURL(directory: diskDirectoryURL, key: key, pixelSize: clampedSize)
+        let diskURL = cachedDiskURL(forKey: key, pixelSize: clampedSize)
+        let limiter = self.decodeLimiter
 
         let task = Task.detached(priority: .userInitiated) { () -> CGImage? in
-            await Self.decodeAndCacheThumbnail(
+            await limiter.acquire()
+            defer { Task { await limiter.release() } }
+            guard !Task.isCancelled else { return nil }
+            return await Self.decodeAndCacheThumbnail(
                 source: source,
                 diskURL: diskURL,
                 pixelSize: clampedSize
@@ -184,6 +191,19 @@ public final class ArtworkCache {
 
     private static func estimatedCost(for cgImage: CGImage) -> Int {
         cgImage.bytesPerRow * cgImage.height
+    }
+
+    private func cachedDiskURL(forKey key: String, pixelSize: Int) -> URL {
+        let hex: String
+        if let existing = digestHexByKey[key] {
+            hex = existing
+        } else {
+            let digest = SHA256.hash(data: Data(key.utf8))
+            let computed = digest.map { String(format: "%02x", $0) }.joined()
+            digestHexByKey[key] = computed
+            hex = computed
+        }
+        return diskDirectoryURL.appendingPathComponent("\(hex)_\(pixelSize).img", isDirectory: false)
     }
 
     private static func diskCacheURL(directory: URL, key: String, pixelSize: Int) -> URL {
@@ -294,5 +314,34 @@ public final class ArtworkCache {
             return
         }
         try? (output as Data).write(to: url, options: .atomic)
+    }
+}
+
+private actor ArtworkDecodeLimiter {
+    private let maxConcurrent: Int
+    private var activeCount: Int = 0
+    private var waiters: [CheckedContinuation<Void, Never>] = []
+
+    init(maxConcurrent: Int) {
+        self.maxConcurrent = max(1, maxConcurrent)
+    }
+
+    func acquire() async {
+        if activeCount < maxConcurrent {
+            activeCount += 1
+            return
+        }
+        await withCheckedContinuation { continuation in
+            waiters.append(continuation)
+        }
+    }
+
+    func release() {
+        if !waiters.isEmpty {
+            let next = waiters.removeFirst()
+            next.resume()
+        } else {
+            activeCount = max(0, activeCount - 1)
+        }
     }
 }

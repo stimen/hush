@@ -1,18 +1,28 @@
 import AVFoundation
 import Foundation
+import os
 
 /// Off-realtime-thread streaming sample-rate converter using Apple's Mastering
 /// `AVAudioConverter` algorithm (`AVSampleRateConverterAlgorithm_Mastering`, Float32).
-/// Reads source frames on a private serial background queue and keeps up to 3 converted
-/// buffers in flight on `AVAudioPlayerNode` with strict generation-token guarding.
+/// Reads source frames from a dedicated `AVAudioFile` handle on a private serial background queue
+/// and keeps up to 3 converted buffers in flight on `AVAudioPlayerNode` with atomic generation
+/// guarding and synchronous cancellation drainage.
 internal final class MasteringResamplerStream: @unchecked Sendable {
     static let defaultChunkFrames: AVAudioFrameCount = 16_384
     static let maxInFlightBuffers: Int = 3
+    private static let maxSingleReadFrames: AVAudioFramePosition = 262_144
+    private static let maxPrimingIterations: Int = 32
+
+    private struct AtomicControlState: Sendable {
+        var activeGeneration: UInt64 = 0
+        var isCancelled: Bool = true
+    }
 
     let outputFormat: AVAudioFormat
     let sourceSampleRate: Double
     let targetSampleRate: Double
 
+    /// Dedicated file handle so background reads never race with `AudioEngine.currentFile`.
     private let file: AVAudioFile
     private let playerNode: AVAudioPlayerNode
     private let sourceFormat: AVAudioFormat
@@ -20,13 +30,13 @@ internal final class MasteringResamplerStream: @unchecked Sendable {
     private let chunkFrames: AVAudioFrameCount
     private let onFinished: @Sendable (UInt64) -> Void
     private let queue = DispatchQueue(label: "com.hush.audio.resampler", qos: .userInitiated)
+    private let controlState = OSAllocatedUnfairLock<AtomicControlState>(initialState: AtomicControlState())
 
     // Guarded exclusively by `queue`.
-    private var activeGeneration: UInt64 = 0
-    private var isCancelled: Bool = true
     private var reachedEOF: Bool = false
     private var inFlightBuffers: Int = 0
     private var hasNotifiedFinished: Bool = false
+    private var totalOutputFramesProduced: AVAudioFramePosition = 0
 
     init?(
         file: AVAudioFile,
@@ -35,7 +45,8 @@ internal final class MasteringResamplerStream: @unchecked Sendable {
         chunkFrames: AVAudioFrameCount = MasteringResamplerStream.defaultChunkFrames,
         onFinished: @escaping @Sendable (UInt64) -> Void
     ) {
-        let srcFormat = file.processingFormat
+        let dedicatedFile = (try? AVAudioFile(forReading: file.url)) ?? file
+        let srcFormat = dedicatedFile.processingFormat
         guard srcFormat.sampleRate > 0,
               targetSampleRate > 0,
               srcFormat.channelCount > 0,
@@ -52,7 +63,7 @@ internal final class MasteringResamplerStream: @unchecked Sendable {
         audioConverter.sampleRateConverterAlgorithm = AVSampleRateConverterAlgorithm_Mastering
         audioConverter.dither = false
 
-        self.file = file
+        self.file = dedicatedFile
         self.playerNode = playerNode
         self.sourceFormat = srcFormat
         self.outputFormat = outFormat
@@ -64,15 +75,19 @@ internal final class MasteringResamplerStream: @unchecked Sendable {
     }
 
     /// Starts streaming from `startFrame` on the private background queue.
-    /// Any prior stream run is automatically invalidated by the new `generation` token.
+    /// Immediately updates the atomic generation token so any superseded run stops scheduling buffers.
     func start(fromFrame startFrame: AVAudioFramePosition, generation: UInt64) {
+        controlState.withLock { state in
+            state.activeGeneration = generation
+            state.isCancelled = false
+        }
+
         queue.async { [weak self] in
-            guard let self else { return }
-            self.activeGeneration = generation
-            self.isCancelled = false
+            guard let self, self.isGenerationActive(generation) else { return }
             self.reachedEOF = false
             self.inFlightBuffers = 0
             self.hasNotifiedFinished = false
+            self.totalOutputFramesProduced = 0
 
             let clampedStart = min(max(0, startFrame), self.file.length)
             self.file.framePosition = clampedStart
@@ -88,21 +103,67 @@ internal final class MasteringResamplerStream: @unchecked Sendable {
         }
     }
 
-    /// Cancels background feeding and prevents any stale completion callbacks from firing.
-    func cancel() {
-        queue.async { [weak self] in
-            guard let self else { return }
-            self.isCancelled = true
-            self.activeGeneration &+= 1
+    /// Cancels background feeding atomically and drains any in-flight work on `queue`
+    /// so no stale `scheduleBuffer` call can execute after this method returns.
+    func cancelAndWait() {
+        controlState.withLock { state in
+            state.isCancelled = true
+            state.activeGeneration &+= 1
+        }
+
+        queue.sync {
             self.inFlightBuffers = 0
+            self.reachedEOF = false
+            self.hasNotifiedFinished = false
+        }
+    }
+
+    /// Cancels background feeding atomically and drains any in-flight work on `queue`.
+    func cancel() {
+        cancelAndWait()
+    }
+
+    /// Test helper returning total resampled frames produced in the current/last run.
+    internal func producedOutputFramesForTesting() -> AVAudioFramePosition {
+        queue.sync { totalOutputFramesProduced }
+    }
+
+    /// Test helper allowing synchronous verification of full conversion output without audio hardware.
+    internal func convertAllFramesForTesting(fromFrame startFrame: AVAudioFramePosition = 0) -> (frames: AVAudioFramePosition, buffers: Int) {
+        let generation: UInt64 = 1
+        controlState.withLock { state in
+            state.activeGeneration = generation
+            state.isCancelled = false
+        }
+        return queue.sync {
+            self.reachedEOF = false
+            self.inFlightBuffers = 0
+            self.hasNotifiedFinished = false
+            self.totalOutputFramesProduced = 0
+            self.file.framePosition = min(max(0, startFrame), self.file.length)
+            self.converter.reset()
+
+            var frames: AVAudioFramePosition = 0
+            var buffers = 0
+            while let buffer = self.produceNextConvertedBuffer(generation: generation) {
+                frames += AVAudioFramePosition(buffer.frameLength)
+                buffers += 1
+            }
+            self.totalOutputFramesProduced = frames
+            return (frames, buffers)
         }
     }
 
     // MARK: - Serial Queue Internals
 
+    private func isGenerationActive(_ generation: UInt64) -> Bool {
+        controlState.withLock { !$0.isCancelled && $0.activeGeneration == generation }
+    }
+
     private func pumpBuffers(generation: UInt64) {
-        while !isCancelled && activeGeneration == generation && !reachedEOF && inFlightBuffers < Self.maxInFlightBuffers {
-            guard let outputBuffer = produceNextConvertedBuffer() else {
+        while isGenerationActive(generation) && !reachedEOF && inFlightBuffers < Self.maxInFlightBuffers {
+            guard let outputBuffer = produceNextConvertedBuffer(generation: generation) else {
+                guard isGenerationActive(generation) else { return }
                 reachedEOF = true
                 if inFlightBuffers == 0 {
                     notifyFinishedIfNeeded(generation: generation)
@@ -110,13 +171,15 @@ internal final class MasteringResamplerStream: @unchecked Sendable {
                 return
             }
 
+            // Re-verify atomic generation right before touching `playerNode` to prevent stale buffers after cancel/reset.
+            guard isGenerationActive(generation) else { return }
+
+            totalOutputFramesProduced += AVAudioFramePosition(outputBuffer.frameLength)
             inFlightBuffers += 1
             playerNode.scheduleBuffer(outputBuffer, at: nil, options: [], completionCallbackType: .dataPlayedBack) { [weak self] _ in
-                guard let self else { return }
+                guard let self, self.isGenerationActive(generation) else { return }
                 self.queue.async { [weak self] in
-                    guard let self,
-                          !self.isCancelled,
-                          self.activeGeneration == generation else {
+                    guard let self, self.isGenerationActive(generation) else {
                         return
                     }
                     self.inFlightBuffers = max(0, self.inFlightBuffers - 1)
@@ -132,7 +195,7 @@ internal final class MasteringResamplerStream: @unchecked Sendable {
         }
     }
 
-    private func produceNextConvertedBuffer() -> AVAudioPCMBuffer? {
+    private func produceNextConvertedBuffer(generation: UInt64) -> AVAudioPCMBuffer? {
         let ratio = targetSampleRate / sourceSampleRate
         let outCapacity = AVAudioFrameCount(max(ceil(Double(chunkFrames) * ratio) + 1_024, 1_024))
 
@@ -140,89 +203,99 @@ internal final class MasteringResamplerStream: @unchecked Sendable {
             return nil
         }
 
-        var didHitEOF = false
-        var conversionError: NSError?
-        var providedInput = false
+        // Mastering FIR filters may require multiple input chunks before emitting output frames
+        // (e.g. high downsample ratios like 192 kHz -> 44.1 kHz). Keep feeding while not at EOF.
+        for _ in 0..<Self.maxPrimingIterations {
+            guard isGenerationActive(generation) else { return nil }
 
-        let inputBlock: AVAudioConverterInputBlock = { [weak self] requestedFrames, outStatus in
-            guard let self else {
-                outStatus.pointee = .endOfStream
-                return nil
-            }
+            outBuffer.frameLength = 0
+            var didHitEOF = false
+            var conversionError: NSError?
+            var providedInput = false
 
-            // Deliver one chunk per convert call so buffer cadence stays bounded and responsive to cancel/seek.
-            if providedInput {
-                outStatus.pointee = .noDataNow
-                return nil
-            }
+            let inputBlock: AVAudioConverterInputBlock = { [weak self] requestedFrames, outStatus in
+                guard let self, self.isGenerationActive(generation) else {
+                    outStatus.pointee = .endOfStream
+                    return nil
+                }
 
-            let remaining = self.file.length - self.file.framePosition
-            if remaining <= 0 {
-                didHitEOF = true
-                outStatus.pointee = .endOfStream
-                return nil
-            }
+                // Deliver one chunk per convert call so buffer cadence stays bounded and responsive to cancel/seek.
+                if providedInput {
+                    outStatus.pointee = .noDataNow
+                    return nil
+                }
 
-            let framesToRead = AVAudioFrameCount(
-                min(
-                    AVAudioFramePosition(max(requestedFrames, self.chunkFrames)),
-                    min(AVAudioFramePosition(self.chunkFrames), remaining)
+                let remaining = self.file.length - self.file.framePosition
+                if remaining <= 0 {
+                    didHitEOF = true
+                    outStatus.pointee = .endOfStream
+                    return nil
+                }
+
+                let desiredRead = min(
+                    max(AVAudioFramePosition(requestedFrames), AVAudioFramePosition(self.chunkFrames)),
+                    Self.maxSingleReadFrames
                 )
-            )
-            guard let inBuffer = AVAudioPCMBuffer(pcmFormat: self.sourceFormat, frameCapacity: framesToRead) else {
-                outStatus.pointee = .endOfStream
+                let framesToRead = AVAudioFrameCount(min(desiredRead, remaining))
+                guard framesToRead > 0,
+                      let inBuffer = AVAudioPCMBuffer(pcmFormat: self.sourceFormat, frameCapacity: framesToRead) else {
+                    outStatus.pointee = .endOfStream
+                    return nil
+                }
+
+                do {
+                    try self.file.read(into: inBuffer, frameCount: framesToRead)
+                } catch {
+                    didHitEOF = true
+                    outStatus.pointee = .endOfStream
+                    return nil
+                }
+
+                if inBuffer.frameLength == 0 {
+                    didHitEOF = true
+                    outStatus.pointee = .endOfStream
+                    return nil
+                }
+
+                providedInput = true
+                outStatus.pointee = .haveData
+                return inBuffer
+            }
+
+            let status = converter.convert(to: outBuffer, error: &conversionError, withInputFrom: inputBlock)
+
+            if conversionError != nil {
                 return nil
             }
 
-            do {
-                try self.file.read(into: inBuffer, frameCount: framesToRead)
-            } catch {
-                didHitEOF = true
-                outStatus.pointee = .endOfStream
+            switch status {
+            case .haveData, .inputRanDry:
+                if outBuffer.frameLength > 0 {
+                    return outBuffer
+                }
+                if didHitEOF {
+                    return drainConverterTail(capacity: outCapacity)
+                }
+                // Filter is still priming; loop to provide the next input chunk instead of falsely hitting EOF.
+                continue
+
+            case .endOfStream:
+                return outBuffer.frameLength > 0 ? outBuffer : nil
+
+            case .error:
                 return nil
-            }
 
-            if inBuffer.frameLength == 0 {
-                didHitEOF = true
-                outStatus.pointee = .endOfStream
-                return nil
+            @unknown default:
+                return outBuffer.frameLength > 0 ? outBuffer : nil
             }
-
-            providedInput = true
-            outStatus.pointee = .haveData
-            return inBuffer
         }
 
-        let status = converter.convert(to: outBuffer, error: &conversionError, withInputFrom: inputBlock)
-
-        if let conversionError {
-            _ = conversionError
-            return nil
-        }
-
-        switch status {
-        case .haveData, .inputRanDry:
-            if outBuffer.frameLength > 0 {
-                return outBuffer
-            }
-            if didHitEOF {
-                return drainConverterTail()
-            }
-            return nil
-
-        case .endOfStream:
-            return outBuffer.frameLength > 0 ? outBuffer : nil
-
-        case .error:
-            return nil
-
-        @unknown default:
-            return outBuffer.frameLength > 0 ? outBuffer : nil
-        }
+        return nil
     }
 
-    private func drainConverterTail() -> AVAudioPCMBuffer? {
-        guard let tailBuffer = AVAudioPCMBuffer(pcmFormat: outputFormat, frameCapacity: chunkFrames) else {
+    private func drainConverterTail(capacity: AVAudioFrameCount) -> AVAudioPCMBuffer? {
+        let tailCapacity = max(capacity, chunkFrames)
+        guard let tailBuffer = AVAudioPCMBuffer(pcmFormat: outputFormat, frameCapacity: tailCapacity) else {
             return nil
         }
         var conversionError: NSError?
@@ -239,7 +312,7 @@ internal final class MasteringResamplerStream: @unchecked Sendable {
     }
 
     private func notifyFinishedIfNeeded(generation: UInt64) {
-        guard !hasNotifiedFinished, !isCancelled, activeGeneration == generation else { return }
+        guard !hasNotifiedFinished, isGenerationActive(generation) else { return }
         hasNotifiedFinished = true
         onFinished(generation)
     }

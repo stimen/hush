@@ -105,7 +105,7 @@ public struct AudioPathPopoverView: View {
             return HushColors.statusWarning
         }
         switch diagnostics.status {
-        case .bitPerfect, .pure:
+        case .bitPerfect, .pure, .dspActive:
             return HushColors.accentPrimary
         case .shared:
             return HushColors.textSecondary

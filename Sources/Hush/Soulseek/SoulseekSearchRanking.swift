@@ -61,6 +61,163 @@ public enum SoulseekWeightTier: Equatable, Hashable, Sendable {
     }
 }
 
+// MARK: - Search Screen Filters & Sort Orders
+
+public enum SoulseekSampleRateFilter: String, CaseIterable, Identifiable, Equatable, Sendable {
+    case all
+    case cd16_44
+    case studio24_44_48
+    case any24Bit
+    case hiRes88Plus
+    case rate44_1
+    case rate48
+    case rate88_2
+    case rate96
+    case rate176_192
+
+    public var id: String { rawValue }
+
+    public static var quickChips: [SoulseekSampleRateFilter] {
+        [.all, .cd16_44, .studio24_44_48, .any24Bit, .hiRes88Plus]
+    }
+
+    public static var exactRates: [SoulseekSampleRateFilter] {
+        [.rate44_1, .rate48, .rate88_2, .rate96, .rate176_192]
+    }
+
+    public var isExactRateChoice: Bool {
+        Self.exactRates.contains(self)
+    }
+
+    public func label(l10n: HushStrings) -> String {
+        switch self {
+        case .all: return l10n.slskFilterAllRates
+        case .cd16_44: return l10n.slskFilterCD1644
+        case .studio24_44_48: return l10n.slskFilterStudio24
+        case .any24Bit: return l10n.slskFilterAny24Bit
+        case .hiRes88Plus: return l10n.slskFilterHiRes
+        case .rate44_1: return "44.1 KHZ"
+        case .rate48: return "48 KHZ"
+        case .rate88_2: return "88.2 KHZ"
+        case .rate96: return "96 KHZ"
+        case .rate176_192: return "176.4 / 192 KHZ"
+        }
+    }
+
+    public func matches(_ album: SoulseekAlbumResult) -> Bool {
+        let rate = album.maxSampleRate ?? 0
+        let depth = album.maxBitDepth ?? 0
+        switch self {
+        case .all:
+            return true
+        case .cd16_44:
+            return depth == 16 && rate == 44_100
+        case .studio24_44_48:
+            return depth >= 24 && (rate == 44_100 || rate == 48_000)
+        case .any24Bit:
+            return depth >= 24
+        case .hiRes88Plus:
+            return rate >= 88_200
+        case .rate44_1:
+            return rate == 44_100
+        case .rate48:
+            return rate == 48_000
+        case .rate88_2:
+            return rate == 88_200
+        case .rate96:
+            return rate == 96_000
+        case .rate176_192:
+            return rate >= 176_400
+        }
+    }
+}
+
+public enum SoulseekEditionFilter: String, CaseIterable, Identifiable, Equatable, Sendable {
+    case all
+    case studioOnly
+    case vinylOnly
+
+    public var id: String { rawValue }
+
+    public func label(l10n: HushStrings) -> String {
+        switch self {
+        case .all: return l10n.slskFilterEditionAll
+        case .studioOnly: return l10n.slskFilterEditionStudio
+        case .vinylOnly: return l10n.slskFilterEditionVinyl
+        }
+    }
+
+    public func matches(_ edition: SoulseekEdition) -> Bool {
+        switch self {
+        case .all: return true
+        case .studioOnly: return edition == .studio
+        case .vinylOnly: return edition == .vinyl
+        }
+    }
+}
+
+public struct SoulseekReleaseFilterOptions: Equatable, Sendable {
+    public var sampleRateFilter: SoulseekSampleRateFilter = .all
+    public var editionFilter: SoulseekEditionFilter = .all
+    public var freeSlotOnly: Bool = false
+    public var verifiedCleanOnly: Bool = false
+    public var includeSingles: Bool = false
+    public var allowNonFLAC: Bool = false
+
+    public var isDefault: Bool {
+        sampleRateFilter == .all
+            && editionFilter == .all
+            && !freeSlotOnly
+            && !verifiedCleanOnly
+            && !includeSingles
+            && !allowNonFLAC
+    }
+
+    public init(
+        sampleRateFilter: SoulseekSampleRateFilter = .all,
+        editionFilter: SoulseekEditionFilter = .all,
+        freeSlotOnly: Bool = false,
+        verifiedCleanOnly: Bool = false,
+        includeSingles: Bool = false,
+        allowNonFLAC: Bool = false
+    ) {
+        self.sampleRateFilter = sampleRateFilter
+        self.editionFilter = editionFilter
+        self.freeSlotOnly = freeSlotOnly
+        self.verifiedCleanOnly = verifiedCleanOnly
+        self.includeSingles = includeSingles
+        self.allowNonFLAC = allowNonFLAC
+    }
+}
+
+public enum SoulseekReleaseSortOrder: String, CaseIterable, Identifiable, Equatable, Sendable {
+    case smart
+    case peerSpeed
+    case sampleRateDesc
+    case sizeCompact
+    case sizeLargest
+    case mostPeers
+
+    public var id: String { rawValue }
+
+    public func label(isRU: Bool) -> String {
+        switch self {
+        case .smart:
+            return isRU ? "УМНЫЙ РЕЙТИНГ" : "SMART RANK"
+        case .peerSpeed:
+            return isRU ? "СКОРОСТЬ ПИРА" : "PEER SPEED"
+        case .sampleRateDesc:
+            return isRU ? "ЧАСТОТА: ВЫШЕ" : "HIGHEST RATE"
+        case .sizeCompact:
+            return isRU ? "РАЗМЕР: ЛЕГЧЕ" : "SIZE: COMPACT"
+        case .sizeLargest:
+            return isRU ? "РАЗМЕР: БОЛЬШЕ" : "SIZE: LARGEST"
+        case .mostPeers:
+            return isRU ? "БОЛЬШЕ ПИРОВ" : "MOST PEERS"
+        }
+    }
+}
+
 // MARK: - Query Intent
 
 public struct SoulseekQueryIntent: Equatable, Sendable {
@@ -101,6 +258,8 @@ public struct SoulseekFolderEvaluation: Identifiable, Equatable, Sendable {
     public let honesty: SoulseekHonestyStatus
     public let weightTier: SoulseekWeightTier
     public let hasLighterAlternative: Bool
+    public let hasDuplicateTracks: Bool
+    public let releaseTag: String?
     public let explanationLine: String
 
     public init(
@@ -113,6 +272,8 @@ public struct SoulseekFolderEvaluation: Identifiable, Equatable, Sendable {
         honesty: SoulseekHonestyStatus,
         weightTier: SoulseekWeightTier,
         hasLighterAlternative: Bool,
+        hasDuplicateTracks: Bool = false,
+        releaseTag: String? = nil,
         explanationLine: String
     ) {
         self.album = album
@@ -124,6 +285,8 @@ public struct SoulseekFolderEvaluation: Identifiable, Equatable, Sendable {
         self.honesty = honesty
         self.weightTier = weightTier
         self.hasLighterAlternative = hasLighterAlternative
+        self.hasDuplicateTracks = hasDuplicateTracks
+        self.releaseTag = releaseTag
         self.explanationLine = explanationLine
     }
 
@@ -147,6 +310,8 @@ public struct SoulseekFolderEvaluation: Identifiable, Equatable, Sendable {
             honesty: honesty,
             weightTier: weightTier,
             hasLighterAlternative: flag,
+            hasDuplicateTracks: hasDuplicateTracks,
+            releaseTag: releaseTag,
             explanationLine: updatedLine
         )
     }
@@ -170,6 +335,17 @@ public struct SoulseekFolderEvaluation: Identifiable, Equatable, Sendable {
         return missing.sorted()
     }
 
+    public static func detectDuplicateTrackNumbers(in files: [SoulseekSearchFile]) -> Bool {
+        var seenByDisc: [String: Set<Int>] = [:]
+        for file in files where file.isAudioFile {
+            guard let parsed = parseDiscAndTrack(from: file) else { continue }
+            if !seenByDisc[parsed.discKey, default: []].insert(parsed.trackNumber).inserted {
+                return true
+            }
+        }
+        return false
+    }
+
     public static func detectEdition(folderPath: String) -> SoulseekEdition {
         let lower = folderPath.lowercased()
         let markers = [
@@ -177,6 +353,10 @@ public struct SoulseekFolderEvaluation: Identifiable, Equatable, Sendable {
             "винил",
             "lp rip",
             "vinyl rip",
+            "vinyl-rip",
+            "vinyl_rip",
+            "needledrop",
+            "needle drop",
             "[lp]",
             "(lp)",
             "pbthal"
@@ -187,8 +367,31 @@ public struct SoulseekFolderEvaluation: Identifiable, Equatable, Sendable {
         return .studio
     }
 
+    public static func detectReleaseTag(folderPath: String) -> String? {
+        let lower = folderPath.lowercased()
+        if lower.contains("mfsl") || lower.contains("mobile fidelity") { return "MFSL" }
+        if lower.contains("sacd") { return "SACD" }
+        if lower.contains("remaster") || lower.contains("ремастер") { return "REMASTER" }
+        if lower.contains("deluxe") { return "DELUXE" }
+        if lower.contains("[web]") || lower.contains("(web)") || lower.contains("web flac") || lower.contains("web-flac") {
+            return "WEB"
+        }
+        return nil
+    }
+
     public static func evaluateHonesty(files: [SoulseekSearchFile]) -> SoulseekHonestyStatus {
-        for file in files {
+        let hasFLAC = files.contains(where: \.isFLAC)
+        if !hasFLAC {
+            // Non-FLAC releases (when user enables `allowNonFLAC`) are evaluated honestly without fake-FLAC flags.
+            let hasLosslessPCM = files.contains { ["wav", "aiff", "aif", "alac"].contains($0.fileExtension) }
+            return hasLosslessPCM ? .verified : .unconfirmed
+        }
+
+        for file in files where file.isFLAC {
+            if let duration = file.duration, duration >= 30, file.size > 0, file.size < 64_000 {
+                return .suspicious(reason: "повреждённый или пустой файл")
+            }
+
             guard let duration = file.duration, duration >= 45 else { continue }
 
             if file.size > 0 {
@@ -196,13 +399,16 @@ public struct SoulseekFolderEvaluation: Identifiable, Equatable, Sendable {
                 if impliedBitrate < 320.0 {
                     return .suspicious(reason: "подозрительно низкий битрейт для FLAC")
                 }
+                if (file.bitDepth ?? 0) >= 24 && impliedBitrate < 480.0 {
+                    return .suspicious(reason: "подозрительно низкий битрейт для 24-bit FLAC")
+                }
             }
             if let bitrate = file.bitrate, bitrate > 0, bitrate < 320 {
                 return .suspicious(reason: "подозрительно низкий битрейт для FLAC")
             }
         }
 
-        for file in files {
+        for file in files where file.isFLAC {
             guard
                 let sampleRate = file.sampleRate, sampleRate >= 96_000,
                 (file.bitDepth ?? 0) >= 24,
@@ -211,13 +417,14 @@ public struct SoulseekFolderEvaluation: Identifiable, Equatable, Sendable {
                 continue
             }
 
+            let minExpectedKbps: Double = sampleRate >= 176_400 ? 1950.0 : 1400.0
             if file.size > 0 {
                 let impliedBitrate = (Double(file.size) * 8.0 / Double(duration)) / 1000.0
-                if impliedBitrate < 1400.0 {
+                if impliedBitrate < minExpectedKbps {
                     return .suspicious(reason: "битрейт уровня 16/44.1 при заявленном hi-res")
                 }
             }
-            if let bitrate = file.bitrate, bitrate > 0, bitrate < 1400 {
+            if let bitrate = file.bitrate, bitrate > 0, Double(bitrate) < minExpectedKbps {
                 return .suspicious(reason: "битрейт уровня 16/44.1 при заявленном hi-res")
             }
         }
@@ -283,6 +490,9 @@ public struct SoulseekFolderEvaluation: Identifiable, Equatable, Sendable {
     }
 
     private static func compactFormatLabel(for album: SoulseekAlbumResult) -> String {
+        if !album.hasFLAC {
+            return album.formatBadge
+        }
         if let depth = album.maxBitDepth, depth > 0,
            let rate = album.maxSampleRate, rate > 0 {
             let rateText: String
@@ -415,6 +625,7 @@ public struct SoulseekReleaseCard: Identifiable, Equatable, Sendable {
     public var explanationLine: String { bestPeer.explanationLine }
     public var isIncomplete: Bool { bestPeer.isIncomplete }
     public var honesty: SoulseekHonestyStatus { bestPeer.honesty }
+    public var releaseTag: String? { bestPeer.releaseTag }
 
     public init(
         id: String,
@@ -478,10 +689,13 @@ public enum SoulseekSearchRanker {
     public static func rank(
         _ files: [SoulseekSearchFile],
         query: String,
-        includeSingles: Bool = false
+        includeSingles: Bool = false,
+        filterOptions: SoulseekReleaseFilterOptions = .init(),
+        sortOrder: SoulseekReleaseSortOrder = .smart
     ) -> SoulseekRankedResults {
         let intent = SoulseekQueryIntent(query: query)
-        let allowSingles = includeSingles || intent.wantsSingleTrack
+        let allowSingles = includeSingles || filterOptions.includeSingles || intent.wantsSingleTrack
+        let allowNonFLAC = filterOptions.allowNonFLAC
 
         var seenFileIDs: Set<String> = []
         var folders: [String: FolderBucket] = [:]
@@ -502,7 +716,7 @@ public enum SoulseekSearchRanker {
                 bucket.hasJunk = true
             }
 
-            if !file.locked && file.isFLAC {
+            if !file.locked && (file.isFLAC || (allowNonFLAC && file.isAudioFile)) {
                 bucket.flacFiles.append(file)
             }
 
@@ -516,13 +730,25 @@ public enum SoulseekSearchRanker {
             guard !bucket.flacFiles.isEmpty else { continue }
             guard allowSingles || bucket.flacFiles.count >= 2 else { continue }
 
+            // If a mixed folder has both FLAC and non-FLAC when allowNonFLAC is on, prefer its FLAC tracks.
+            let candidateFiles: [SoulseekSearchFile]
+            if allowNonFLAC {
+                let flacsOnly = bucket.flacFiles.filter(\.isFLAC)
+                candidateFiles = flacsOnly.isEmpty ? bucket.flacFiles : flacsOnly
+            } else {
+                candidateFiles = bucket.flacFiles
+            }
+            guard allowSingles || candidateFiles.count >= 2 else { continue }
+
             let album = SoulseekAlbumResult(
                 username: bucket.username,
                 folderPath: bucket.folderPath,
-                files: bucket.flacFiles
+                files: candidateFiles
             )
             let edition = SoulseekFolderEvaluation.detectEdition(folderPath: bucket.folderPath)
+            let releaseTag = SoulseekFolderEvaluation.detectReleaseTag(folderPath: bucket.folderPath)
             let missing = SoulseekFolderEvaluation.detectTrackGaps(in: album.files)
+            let hasDupTracks = SoulseekFolderEvaluation.detectDuplicateTrackNumbers(in: album.files)
             let isIncomplete = !missing.isEmpty
             let honesty = SoulseekFolderEvaluation.evaluateHonesty(files: album.files)
 
@@ -555,6 +781,8 @@ public enum SoulseekSearchRanker {
                     honesty: honesty,
                     weightTier: weightTier,
                     hasLighterAlternative: false,
+                    hasDuplicateTracks: hasDupTracks,
+                    releaseTag: releaseTag,
                     explanationLine: explanation
                 )
             )
@@ -591,10 +819,30 @@ public enum SoulseekSearchRanker {
             return evaluation
         }
 
+        // Apply user-selected Search screen filters BEFORE clustering peers into release cards
+        // so `bestPeer` and `alternativePeers` always honor Free Slot / Sample Rate / Clean filters.
+        let filteredEvaluations = annotatedEvaluations.filter { eval in
+            if !filterOptions.editionFilter.matches(eval.edition) {
+                return false
+            }
+            if !filterOptions.sampleRateFilter.matches(eval.album) {
+                return false
+            }
+            if filterOptions.freeSlotOnly && !eval.album.freeSlots {
+                return false
+            }
+            if filterOptions.verifiedCleanOnly {
+                if eval.isIncomplete || eval.hasDuplicateTracks || eval.honesty != .verified {
+                    return false
+                }
+            }
+            return true
+        }
+
         // Group identical releases across peers into one card by tracklist fingerprint
         // (edition + weightTier + trackCount + durations/sizes within tolerance), NOT folder name.
         var clusters: [[SoulseekFolderEvaluation]] = []
-        for evaluation in annotatedEvaluations {
+        for evaluation in filteredEvaluations {
             if let matchIndex = clusters.firstIndex(where: { cluster in
                 guard let representative = cluster.first else { return false }
                 return isSameReleaseFingerprint(representative, evaluation)
@@ -630,13 +878,13 @@ public enum SoulseekSearchRanker {
         }
 
         studioCards.sort { lhs, rhs in
-            isHigherPriority(lhs.bestPeer, than: rhs.bestPeer, intent: intent)
+            compareCards(lhs, rhs, sortOrder: sortOrder, intent: intent)
         }
         vinylCards.sort { lhs, rhs in
-            isHigherPriority(lhs.bestPeer, than: rhs.bestPeer, intent: intent)
+            compareCards(lhs, rhs, sortOrder: sortOrder, intent: intent)
         }
 
-        if intent.prefersVinyl {
+        if intent.prefersVinyl || filterOptions.editionFilter == .vinylOnly {
             return SoulseekRankedResults(
                 intent: intent,
                 primarySectionTitle: "Виниловые рипы",
@@ -780,12 +1028,63 @@ public enum SoulseekSearchRanker {
             return lhs.album.uploadSpeed > rhs.album.uploadSpeed
         }
 
-        // 5. Folder cleanliness: no junk before junk
+        // 5. Folder cleanliness: no duplicate track numbers and no junk before junk
+        if lhs.hasDuplicateTracks != rhs.hasDuplicateTracks {
+            return !lhs.hasDuplicateTracks && rhs.hasDuplicateTracks
+        }
         if lhs.hasJunkFiles != rhs.hasJunkFiles {
             return !lhs.hasJunkFiles && rhs.hasJunkFiles
         }
 
         return lhs.album.displayFolderName.localizedStandardCompare(rhs.album.displayFolderName) == .orderedAscending
+    }
+
+    private static func compareCards(
+        _ lhs: SoulseekReleaseCard,
+        _ rhs: SoulseekReleaseCard,
+        sortOrder: SoulseekReleaseSortOrder,
+        intent: SoulseekQueryIntent
+    ) -> Bool {
+        switch sortOrder {
+        case .smart:
+            return isHigherPriority(lhs.bestPeer, than: rhs.bestPeer, intent: intent)
+
+        case .peerSpeed:
+            if lhs.bestPeer.album.uploadSpeed != rhs.bestPeer.album.uploadSpeed {
+                return lhs.bestPeer.album.uploadSpeed > rhs.bestPeer.album.uploadSpeed
+            }
+            if lhs.bestPeer.album.freeSlots != rhs.bestPeer.album.freeSlots {
+                return lhs.bestPeer.album.freeSlots && !rhs.bestPeer.album.freeSlots
+            }
+            return isHigherPriority(lhs.bestPeer, than: rhs.bestPeer, intent: intent)
+
+        case .sampleRateDesc:
+            let lr = lhs.bestPeer.album.maxSampleRate ?? 0
+            let rr = rhs.bestPeer.album.maxSampleRate ?? 0
+            if lr != rr { return lr > rr }
+            let ld = lhs.bestPeer.album.maxBitDepth ?? 0
+            let rd = rhs.bestPeer.album.maxBitDepth ?? 0
+            if ld != rd { return ld > rd }
+            return isHigherPriority(lhs.bestPeer, than: rhs.bestPeer, intent: intent)
+
+        case .sizeCompact:
+            let ls = lhs.bestPeer.album.totalSize
+            let rs = rhs.bestPeer.album.totalSize
+            if ls != rs { return ls < rs }
+            return isHigherPriority(lhs.bestPeer, than: rhs.bestPeer, intent: intent)
+
+        case .sizeLargest:
+            let ls = lhs.bestPeer.album.totalSize
+            let rs = rhs.bestPeer.album.totalSize
+            if ls != rs { return ls > rs }
+            return isHigherPriority(lhs.bestPeer, than: rhs.bestPeer, intent: intent)
+
+        case .mostPeers:
+            if lhs.totalPeerCount != rhs.totalPeerCount {
+                return lhs.totalPeerCount > rhs.totalPeerCount
+            }
+            return isHigherPriority(lhs.bestPeer, than: rhs.bestPeer, intent: intent)
+        }
     }
 
     private static func weightSortRank(

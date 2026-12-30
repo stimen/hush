@@ -108,6 +108,56 @@ public final class QueueStore {
         return nowPlaying
     }
 
+    /// Starts playback from an arbitrary track collection (e.g. an Artist discography or Songs table).
+    @discardableResult
+    public func playTracks(
+        _ tracks: [Track],
+        startingAt track: Track? = nil,
+        sourceID: String,
+        sourceTitle: String,
+        shuffled: Bool = false
+    ) -> Track? {
+        guard !tracks.isEmpty else { return nil }
+
+        if let current = nowPlaying {
+            pushToHistory(current, fromManualQueue: nowPlayingFromManualQueue)
+        }
+
+        sourceAlbumTracks = tracks
+        isShuffleEnabled = shuffled
+        source = shuffled
+            ? .shuffledAlbum(id: sourceID, title: sourceTitle)
+            : .album(id: sourceID, title: sourceTitle)
+
+        let selectedIndex = track.flatMap { target in
+            tracks.firstIndex(where: { $0.id == target.id })
+        }
+
+        if shuffled {
+            if let selectedIndex {
+                let first = tracks[selectedIndex]
+                var remaining = tracks
+                remaining.remove(at: selectedIndex)
+                nowPlaying = first
+                sourceUpcoming = remaining.shuffled()
+            } else {
+                var shuffledTracks = tracks.shuffled()
+                nowPlaying = shuffledTracks.removeFirst()
+                sourceUpcoming = shuffledTracks
+            }
+        } else {
+            let startIndex = selectedIndex ?? 0
+            nowPlaying = tracks[startIndex]
+            let nextIndex = startIndex + 1
+            sourceUpcoming = nextIndex < tracks.count
+                ? Array(tracks[nextIndex...])
+                : []
+        }
+
+        nowPlayingFromManualQueue = false
+        return nowPlaying
+    }
+
     /// Toggles shuffle on the current album source while keeping `nowPlaying` intact.
     public func toggleShuffle() {
         isShuffleEnabled.toggle()

@@ -195,6 +195,9 @@ public final class HushPreferences {
         }
     }
 
+    /// Active tab inside the Settings (`⌘,`) window (`general`, `audio`, `equalizer`).
+    public var selectedSettingsTabRaw: String = "general"
+
     public init(userDefaults: UserDefaults = .standard) {
         self.userDefaults = userDefaults
 

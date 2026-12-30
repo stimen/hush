@@ -1,8 +1,18 @@
 import AppKit
 import SwiftUI
 
-/// Full native macOS Settings window (`⌘,`) hosting Editorial Vinyl Appearance (`Light / Dark / System`),
-/// Language selection, Library folder controls, and Playback / Pure Audio preferences.
+/// Tabs hosted inside the native macOS Settings (`⌘,`) window.
+public enum HushSettingsTab: String, CaseIterable, Identifiable, Sendable {
+    case general
+    case audio
+    case equalizer
+
+    public var id: String { rawValue }
+}
+
+/// Full native macOS Settings window (`⌘,`) with Editorial Vinyl tabs:
+/// `General` (Appearance, Language, Library), `Audio` (Queue, Pure/Exclusive Mode, live path),
+/// and `Equalizer` (Simple 10-band & Full Parametric EQ + Moondrop Dawn Pro 2 hardware PEQ).
 @MainActor
 public struct HushSettingsWindowView: View {
     public let preferences: HushPreferences
@@ -10,6 +20,7 @@ public struct HushSettingsWindowView: View {
     public let playerStore: PlayerStore
 
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.colorScheme) private var colorScheme
 
     public init(
         preferences: HushPreferences = .shared,
@@ -21,14 +32,114 @@ public struct HushSettingsWindowView: View {
         self.playerStore = playerStore
     }
 
+    private var selectedTab: HushSettingsTab {
+        HushSettingsTab(rawValue: preferences.selectedSettingsTabRaw) ?? .general
+    }
+
+    private var palette: EditorialVinylPalette {
+        EditorialVinylPalette.resolved(
+            for: preferences.editorialAppearance,
+            systemColorScheme: colorScheme
+        )
+    }
+
     public var body: some View {
         let l10n = HushStrings.forLanguage(preferences.appLanguage)
 
+        VStack(alignment: .leading, spacing: 0) {
+            EditorialTopBarView(isFullScreen: false)
+
+            settingsTabBar(l10n: l10n)
+
+            Rectangle()
+                .fill(palette.borderPrimary)
+                .frame(height: EditorialVinylSpacing.borderSecondary)
+
+            Group {
+                switch selectedTab {
+                case .general:
+                    generalTabContent(l10n: l10n)
+                case .audio:
+                    audioTabContent(l10n: l10n)
+                case .equalizer:
+                    EditorialEqualizerView(
+                        equalizerStore: playerStore.equalizerStore,
+                        playerStore: playerStore
+                    )
+                }
+            }
+            .padding(20)
+            .frame(maxWidth: .infinity, alignment: .leading)
+        }
+        .frame(width: selectedTab == .equalizer ? 980 : 540, alignment: .topLeading)
+        .background(palette.canvas.ignoresSafeArea())
+        .ignoresSafeArea(.all, edges: .top)
+        .containerBackground(palette.canvas, for: .window)
+        .background {
+            WindowChromeConfigurator(
+                backgroundColor: palette.canvas,
+                colorSchemeOverride: preferences.editorialAppearance.preferredColorScheme,
+                hideStandardWindowButtons: true
+            ) { _ in }
+            .frame(width: 0, height: 0)
+        }
+        .environment(\.editorialPalette, palette)
+        .environment(\.l10n, l10n)
+    }
+
+    private func settingsTabBar(l10n: HushStrings) -> some View {
+        HStack(spacing: 0) {
+            tabButton(tab: .general, title: l10n.settingsTabGeneral)
+            tabButton(tab: .audio, title: l10n.settingsTabAudio)
+            tabButton(tab: .equalizer, title: l10n.settingsTabEqualizer)
+            Spacer()
+        }
+        .padding(.horizontal, 16)
+        .frame(height: 40)
+        .background(palette.surfaceDim)
+    }
+
+    private func tabButton(tab: HushSettingsTab, title: String) -> some View {
+        let isSelected = selectedTab == tab
+        return Button {
+            preferences.selectedSettingsTabRaw = tab.rawValue
+        } label: {
+            HStack(spacing: 6) {
+                if isSelected {
+                    Rectangle()
+                        .fill(palette.vermilion)
+                        .frame(width: 5, height: 5)
+                }
+                Text(title)
+                    .font(EditorialVinylFont.labelSM(size: 11))
+                    .tracking(1.0)
+                    .foregroundStyle(isSelected ? palette.textPrimary : palette.textMuted)
+            }
+            .padding(.horizontal, 14)
+            .frame(height: 40)
+            .background(isSelected ? palette.canvas : Color.clear)
+            .overlay(alignment: .bottom) {
+                if isSelected {
+                    Rectangle()
+                        .fill(palette.vermilion)
+                        .frame(height: 2)
+                }
+            }
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .hushPointerCursor()
+    }
+
+    // MARK: - General Tab
+
+    private func generalTabContent(l10n: HushStrings) -> some View {
         VStack(alignment: .leading, spacing: 20) {
-            // 1. Appearance & Language
             VStack(alignment: .leading, spacing: 10) {
-                Text(l10n.settingsAppearanceTitle)
-                    .font(.system(size: 13, weight: .semibold))
+                Text(l10n.settingsAppearanceTitle.uppercased())
+                    .font(EditorialVinylFont.labelSM(size: 11))
+                    .tracking(1.0)
+                    .foregroundStyle(palette.textPrimary)
 
                 EditorialAppearancePickerSection(
                     title: l10n.settingsEditorialAppearance,
@@ -53,17 +164,20 @@ public struct HushSettingsWindowView: View {
                 .padding(.top, 4)
             }
 
-            Divider()
+            Rectangle()
+                .fill(palette.borderHairline)
+                .frame(height: 1)
 
-            // 2. Music Library
             VStack(alignment: .leading, spacing: 8) {
-                Text(l10n.settingsMusicLibrary)
-                    .font(.system(size: 13, weight: .semibold))
+                Text(l10n.settingsMusicLibrary.uppercased())
+                    .font(EditorialVinylFont.labelSM(size: 11))
+                    .tracking(1.0)
+                    .foregroundStyle(palette.textPrimary)
 
                 HStack(spacing: 10) {
                     Text(libraryStore.displayFolderPath.isEmpty ? "No music folder selected" : libraryStore.displayFolderPath)
-                        .font(.system(size: 12, design: .monospaced))
-                        .foregroundStyle(.secondary)
+                        .font(EditorialVinylFont.labelSM(size: 11))
+                        .foregroundStyle(palette.textSecondary)
                         .lineLimit(1)
                         .truncationMode(.middle)
 
@@ -81,13 +195,20 @@ public struct HushSettingsWindowView: View {
                     .disabled(libraryStore.folderURL == nil)
                 }
             }
+        }
+    }
 
-            Divider()
+    // MARK: - Audio Tab
 
-            // 3. Playback & Pure Audio
+    private func audioTabContent(l10n: HushStrings) -> some View {
+        let diag = playerStore.audioDiagnostics
+
+        return VStack(alignment: .leading, spacing: 16) {
             VStack(alignment: .leading, spacing: 10) {
-                Text("Playback & Audio Path")
-                    .font(.system(size: 13, weight: .semibold))
+                Text("PLAYBACK & AUDIO PATH")
+                    .font(EditorialVinylFont.labelSM(size: 11))
+                    .tracking(1.0)
+                    .foregroundStyle(palette.textPrimary)
 
                 Picker(
                     "When queue ends",
@@ -119,9 +240,38 @@ public struct HushSettingsWindowView: View {
                 )
                 .disabled(!playerStore.isPureModeEnabled)
             }
+
+            Rectangle()
+                .fill(palette.borderHairline)
+                .frame(height: 1)
+
+            VStack(alignment: .leading, spacing: 6) {
+                HStack {
+                    Text(l10n.audioPathTitle)
+                        .font(EditorialVinylFont.labelSM(size: 10))
+                        .tracking(1.0)
+                        .foregroundStyle(palette.textMuted)
+                    Spacer()
+                    Text(diag.status.badgeLabel.uppercased())
+                        .font(EditorialVinylFont.labelSM(size: 10))
+                        .foregroundStyle(palette.vermilion)
+                }
+
+                Text(diag.headline.uppercased())
+                    .font(EditorialVinylFont.labelSM(size: 11))
+                    .foregroundStyle(palette.textPrimary)
+
+                Text(diag.detailLine)
+                    .font(EditorialVinylFont.bodyMD(size: 12))
+                    .foregroundStyle(palette.textSecondary)
+            }
+            .padding(12)
+            .background(palette.surfaceElevated)
+            .overlay {
+                Rectangle()
+                    .strokeBorder(palette.borderHairline, lineWidth: 1)
+            }
         }
-        .padding(20)
-        .frame(width: 460, alignment: .leading)
     }
 }
 

@@ -40,13 +40,22 @@ public struct EditorialTopBarView: View {
 // MARK: - Large Glassy macOS Traffic Lights
 
 @MainActor
+private final class WindowRefBox {
+    weak var window: NSWindow?
+}
+
+@MainActor
 private struct EditorialGlassTrafficLights: View {
     @Environment(\.appearsActive) private var appearsActive
     @State private var isGroupHovered: Bool = false
-    @State private var hostWindow: NSWindow?
+    @State private var windowBox = WindowRefBox()
 
     private static let buttonSize: CGFloat = 14
     private static let spacing: CGFloat = 8
+
+    private var targetWindow: NSWindow? {
+        windowBox.window ?? NSApp.keyWindow ?? NSApp.mainWindow
+    }
 
     var body: some View {
         HStack(spacing: Self.spacing) {
@@ -58,7 +67,7 @@ private struct EditorialGlassTrafficLights: View {
                 isGroupHovered: isGroupHovered,
                 accessibilityTitle: "Close Window"
             ) {
-                hostWindow?.performClose(nil)
+                targetWindow?.close()
             }
 
             GlassTrafficLightButton(
@@ -69,7 +78,7 @@ private struct EditorialGlassTrafficLights: View {
                 isGroupHovered: isGroupHovered,
                 accessibilityTitle: "Minimize Window"
             ) {
-                hostWindow?.performMiniaturize(nil)
+                targetWindow?.miniaturize(nil)
             }
 
             GlassTrafficLightButton(
@@ -81,9 +90,9 @@ private struct EditorialGlassTrafficLights: View {
                 accessibilityTitle: "Toggle Full Screen"
             ) {
                 if NSEvent.modifierFlags.contains(.option) {
-                    hostWindow?.zoom(nil)
+                    targetWindow?.zoom(nil)
                 } else {
-                    hostWindow?.toggleFullScreen(nil)
+                    targetWindow?.toggleFullScreen(nil)
                 }
             }
         }
@@ -94,7 +103,7 @@ private struct EditorialGlassTrafficLights: View {
         }
         .background {
             HostWindowAccessor { window in
-                hostWindow = window
+                windowBox.window = window
             }
             .frame(width: 0, height: 0)
         }
@@ -233,7 +242,9 @@ private struct HostWindowAccessor: NSViewRepresentable {
     func updateNSView(_ nsView: NSView, context: Context) {
         if let probe = nsView as? HostWindowProbeNSView {
             probe.onWindow = onWindow
-            onWindow(probe.window)
+            if let window = probe.window {
+                onWindow(window)
+            }
         }
     }
 }

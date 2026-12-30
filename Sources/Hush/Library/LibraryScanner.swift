@@ -120,6 +120,152 @@ public actor LibraryScanner {
         return Self.buildScanResult(from: scannedTracks)
     }
 
+    /// Incremental scan powered by `FSEvents`: reuses already-indexed `Track` records for untouched
+    /// files (`fileSize` match and parent folder not dirty) and parses only newly added or modified files.
+    public func scanIncremental(
+        folderURL: URL,
+        existingAlbums: [Album],
+        existingArtworkSources: [String: ArtworkSource],
+        changedPaths: Set<String>
+    ) async -> ScanResult {
+        let rootURL = folderURL.standardizedFileURL
+        let discoveredFiles = Self.enumerateAudioFiles(in: rootURL)
+        guard !discoveredFiles.isEmpty else {
+            return ScanResult(albums: [], artworkSources: [:])
+        }
+
+        var existingTracksByPath: [String: (track: Track, albumDateAdded: Date, albumArtworkKey: String)] = [:]
+        for album in existingAlbums {
+            for track in album.tracks {
+                existingTracksByPath[track.url.standardizedFileURL.path] = (track, album.dateAdded, album.artworkKey)
+            }
+        }
+
+        var dirtyPaths: Set<String> = []
+        var dirtyDirectories: Set<String> = []
+        for rawPath in changedPaths {
+            let stdPath = URL(fileURLWithPath: rawPath).standardizedFileURL.path
+            dirtyPaths.insert(stdPath)
+            let parentPath = URL(fileURLWithPath: stdPath).deletingLastPathComponent().standardizedFileURL.path
+            dirtyDirectories.insert(parentPath)
+        }
+
+        let uniqueFolders = Set(discoveredFiles.map { $0.url.deletingLastPathComponent().standardizedFileURL })
+        var folderCovers: [URL: FolderCover] = [:]
+        folderCovers.reserveCapacity(uniqueFolders.count)
+        for dir in uniqueFolders {
+            if Task.isCancelled { break }
+            if let cover = Self.findFolderCover(in: dir) {
+                folderCovers[dir] = cover
+            }
+        }
+
+        var reusedTracks: [ScannedTrack] = []
+        var filesToRescan: [DiscoveredFile] = []
+        reusedTracks.reserveCapacity(discoveredFiles.count)
+
+        for file in discoveredFiles {
+            let filePath = file.url.standardizedFileURL.path
+            let parentDir = file.url.deletingLastPathComponent().standardizedFileURL
+            let parentPath = parentDir.path
+
+            let isDirectlyDirty = dirtyPaths.contains(filePath)
+                || dirtyDirectories.contains(parentPath)
+                || dirtyPaths.contains(where: { parentPath.hasPrefix($0 + "/") || parentPath == $0 })
+
+            if !isDirectlyDirty,
+               let cached = existingTracksByPath[filePath],
+               !cached.track.isMissingOrUnreadable,
+               cached.track.fileSize == file.fileSize
+            {
+                let track = cached.track
+                let cover = folderCovers[parentDir]
+                let existingArtSource = existingArtworkSources[track.artworkKey]
+                let isEmbedded: Bool
+                if let existingArtSource {
+                    switch existingArtSource {
+                    case .embeddedFLAC, .embeddedAVAsset:
+                        isEmbedded = true
+                    case .imageFile:
+                        isEmbedded = false
+                    }
+                } else {
+                    isEmbedded = false
+                }
+
+                reusedTracks.append(
+                    ScannedTrack(
+                        trackID: track.id,
+                        url: track.url,
+                        title: track.title,
+                        artist: track.artist,
+                        albumArtist: track.albumArtist,
+                        albumTitle: track.albumTitle,
+                        albumID: track.albumID,
+                        trackNumber: track.trackNumber,
+                        discNumber: track.discNumber,
+                        year: track.year,
+                        genre: track.genre,
+                        duration: track.duration,
+                        fileSize: file.fileSize,
+                        format: track.format,
+                        dateAdded: file.dateAdded,
+                        folderURL: parentDir,
+                        isMissingOrUnreadable: false,
+                        embeddedArtworkKey: isEmbedded ? track.artworkKey : nil,
+                        embeddedArtworkSource: isEmbedded ? existingArtSource : nil,
+                        folderCoverKey: cover?.key,
+                        folderCoverSource: cover?.source
+                    )
+                )
+            } else {
+                filesToRescan.append(file)
+            }
+        }
+
+        if !filesToRescan.isEmpty {
+            let maxConcurrency = 6
+            var nextIndex = 0
+            let totalRescan = filesToRescan.count
+
+            await withTaskGroup(of: ScannedTrack?.self) { group in
+                let initialCount = min(maxConcurrency, totalRescan)
+                for _ in 0..<initialCount {
+                    let item = filesToRescan[nextIndex]
+                    nextIndex += 1
+                    let cover = folderCovers[item.url.deletingLastPathComponent().standardizedFileURL]
+                    group.addTask {
+                        await Self.scanSingleFile(item, rootURL: rootURL, folderCover: cover)
+                    }
+                }
+
+                while let result = await group.next() {
+                    if Task.isCancelled {
+                        group.cancelAll()
+                        break
+                    }
+                    if let scanned = result {
+                        reusedTracks.append(scanned)
+                    }
+                    if nextIndex < totalRescan {
+                        let item = filesToRescan[nextIndex]
+                        nextIndex += 1
+                        let cover = folderCovers[item.url.deletingLastPathComponent().standardizedFileURL]
+                        group.addTask {
+                            await Self.scanSingleFile(item, rootURL: rootURL, folderCover: cover)
+                        }
+                    }
+                }
+            }
+        }
+
+        if Task.isCancelled {
+            return ScanResult(albums: existingAlbums, artworkSources: existingArtworkSources)
+        }
+
+        return Self.buildScanResult(from: reusedTracks)
+    }
+
     // MARK: - File Enumeration
 
     private struct DiscoveredFile: Sendable {
