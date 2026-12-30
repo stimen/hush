@@ -1,0 +1,187 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Обновления — Hush</title>
+  <meta name="description" content="История обновлений Hush: параметрический эквалайзер, аппаратный PEQ для Moondrop Dawn Pro 2, детектор фейкового Lossless, поиск ⌘F и усиленный Pure Audio.">
+  <meta name="color-scheme" content="light">
+  <link rel="stylesheet" href="styles.css">
+</head>
+<body>
+  <a class="skip-link" href="#main">Перейти к содержанию</a>
+
+  <header class="topbar">
+    <div class="container topbar-inner">
+      <div class="brand">
+        <a class="brand-name" href="index.html">HUSH</a>
+        <a class="brand-version" href="updates.html" aria-label="Текущая версия 1.1.0">
+          <span class="accent-dot" aria-hidden="true"></span>v1.1.0
+        </a>
+      </div>
+      <nav class="nav" aria-label="Основная навигация">
+        <a href="index.html">Главная</a>
+        <a href="updates.html" aria-current="page">Обновления</a>
+        <a href="index.html#install">Установка</a>
+        <a href="https://github.com/stimen/hush" target="_blank" rel="noopener noreferrer">GitHub</a>
+      </nav>
+    </div>
+  </header>
+
+  <main id="main">
+    <section class="changelog-hero">
+      <div class="container">
+        <p class="changelog-eyebrow">
+          <span class="accent-dot" aria-hidden="true"></span>
+          <span>ЖУРНАЛ ИЗМЕНЕНИЙ · EDITORIAL VINYL</span>
+        </p>
+        <h1 class="changelog-title">Обновления</h1>
+        <p class="hero-lead">
+          Честно и по делу о том, что изменилось в звуке, поиске и интерфейсе Hush.
+        </p>
+      </div>
+    </section>
+
+    <section class="section" id="v1.1.0" aria-labelledby="v1-1-0-heading">
+      <div class="container">
+        <article class="release-entry">
+          <header class="release-header">
+            <div class="release-title-group">
+              <span class="release-badge">NEW · v1.1.0</span>
+              <h2 id="v1-1-0-heading">Больше контроля над звуком, мгновенный поиск и проверка Lossless</h2>
+            </div>
+            <div class="release-meta">
+              <time datetime="2026-12-30">30.12.2026</time>
+              <span class="meta-sep" aria-hidden="true">/</span>
+              <a
+                class="meta-link"
+                href="https://github.com/stimen/hush/releases/tag/v1.1.0"
+                target="_blank"
+                rel="noopener noreferrer"
+              >
+                Тег v1.1.0
+              </a>
+            </div>
+          </header>
+
+          <p class="release-lead">
+            Hush стал точнее в работе с ЦАП и наушниками, научился проверять подлинность lossless-файлов оффлайн и стал заметно быстрее на больших локальных медиатеках — по-прежнему без подписок, облаков и алгоритмов.
+          </p>
+
+          <div class="release-grid">
+            <div class="release-card">
+              <span class="release-index" aria-hidden="true">01</span>
+              <h3 class="release-card-title">Эквалайзер (PEQ) и аппаратный EQ для Moondrop Dawn Pro 2</h3>
+              <p class="release-card-desc">
+                В настройках (<kbd>⌘,</kbd>) появилась вкладка <strong>Equalizer</strong>: простой 10-полосный и полный параметрический режим, импорт пресетов <strong>AutoEQ</strong> и опциональный RTA-анализатор. Владельцы <strong>Moondrop Dawn Pro 2</strong> могут записывать настройки PEQ прямо в ЦАП — программный DSP после этого отключается, и тракт возвращается в честный <code>Bit-perfect</code>.
+              </p>
+            </div>
+
+            <div class="release-card">
+              <span class="release-index" aria-hidden="true">02</span>
+              <h3 class="release-card-title">Детектор «фейкового» Lossless</h3>
+              <p class="release-card-desc">
+                Локальный спектральный анализатор проверяет <code>FLAC</code> и <code>ALAC</code> на перекодировку из MP3/AAC (транскод), искусственный апсемплинг до Hi-Res и «пустые» биты (<code>16-bit</code> в <code>24-bit</code> контейнере). Всё считается прямо на вашем Mac без отправки файлов в сеть.
+              </p>
+            </div>
+
+            <div class="release-card">
+              <span class="release-index" aria-hidden="true">03</span>
+              <h3 class="release-card-title">Исполнители, Треки, поиск ⌘F и автообновление папок</h3>
+              <p class="release-card-desc">
+                Медиатеку теперь можно просматривать не только по альбомам, но и по <strong>исполнителям</strong> и <strong>трекам</strong>. Мгновенный поиск по <kbd>⌘F</kbd> находит треки по названию, артисту, кириллице (<code>ё/е</code>) и формату вроде <code>24/96</code> за миллисекунды, а новые и удалённые папки подхватываются автоматически через <code>FSEvents</code>.
+              </p>
+            </div>
+
+            <div class="release-card">
+              <span class="release-index" aria-hidden="true">04</span>
+              <h3 class="release-card-title">Нижний слайдер громкости с режимом 100%</h3>
+              <p class="release-card-desc">
+                В нижней панели плеера появился регулятор громкости и кнопка Mute. На отметке <code>100%</code> (Unity Gain) плеер подсказывает, что сигнал идёт без цифрового ослабления — удобно, когда громкостью управляет внешний ЦАП или усилитель.
+              </p>
+            </div>
+
+            <div class="release-card">
+              <span class="release-index" aria-hidden="true">05</span>
+              <h3 class="release-card-title">Умные фильтры в Soulseek</h3>
+              <p class="release-card-desc">
+                В поиске через локальный мост Nicotine+ добавлены фильтры по частоте дискретизации, типу издания и наличию свободного слота, а также автоматическое определение дублей треков внутри раздач.
+              </p>
+            </div>
+
+            <div class="release-card">
+              <span class="release-index" aria-hidden="true">06</span>
+              <h3 class="release-card-title">Усиленный аудиодвижок и полировка окна</h3>
+              <p class="release-card-desc">
+                Проведён глубокий аудит Pure Audio и CoreAudio: устранены гонки при смене частоты дискретизации, улучшено бесшовное (gapless) переключение треков и поведение при горячем отключении ЦАП. Обновлено окно настроек и исправлена кнопка сворачивания окна.
+              </p>
+            </div>
+          </div>
+
+          <footer class="release-footer">
+            <span>macOS 15+ · Apple Silicon · 139 автотестов пройдено</span>
+            <div class="release-footer-links">
+              <a
+                class="meta-link"
+                href="https://github.com/stimen/hush/compare/v1.0.0...v1.1.0"
+                target="_blank"
+                rel="noopener noreferrer"
+              >
+                Полный diff на GitHub
+              </a>
+              <span class="meta-sep" aria-hidden="true">/</span>
+              <a
+                class="meta-link"
+                href="index.html#install"
+              >
+                Инструкция по установке
+              </a>
+            </div>
+          </footer>
+        </article>
+      </div>
+    </section>
+
+    <section class="section" id="v1.0.0" aria-labelledby="v1-0-0-heading">
+      <div class="container">
+        <article class="release-entry">
+          <header class="release-header">
+            <div class="release-title-group">
+              <span class="release-badge release-badge-muted">v1.0.0</span>
+              <h2 id="v1-0-0-heading">Первый публичный релиз</h2>
+            </div>
+            <div class="release-meta">
+              <a
+                class="meta-link"
+                href="https://github.com/stimen/hush/releases/tag/v1.0.0"
+                target="_blank"
+                rel="noopener noreferrer"
+              >
+                Релиз v1.0.0 (.dmg)
+              </a>
+            </div>
+          </header>
+
+          <ul class="release-archive-list">
+            <li>Локальная медиатека для <code>FLAC</code>, <code>ALAC</code>, <code>WAV</code>, <code>AIFF</code>, <code>MP3</code>, <code>AAC</code> без изменения исходных файлов.</li>
+            <li>Pure Mode и CoreAudio Exclusive / Hog Mode для чистого вывода на внешний ЦАП.</li>
+            <li>Интерфейс <strong>Editorial Vinyl</strong> (светлая и тёмная темы, RU/EN) и быстрая навигация <kbd>⌘1–⌘6</kbd>.</li>
+            <li>Опциональный локальный мост Soulseek (Nicotine+) и синхронизированные тексты песен через LRCLIB.</li>
+          </ul>
+        </article>
+      </div>
+    </section>
+  </main>
+
+  <footer class="footer">
+    <div class="container footer-inner">
+      <span class="footer-brand">Hush v1.1.0</span>
+      <nav class="footer-links" aria-label="Ссылки релиза">
+        <a href="index.html">Главная</a>
+        <a href="https://github.com/stimen/hush" target="_blank" rel="noopener noreferrer">GitHub</a>
+        <a href="https://github.com/stimen/hush/releases" target="_blank" rel="noopener noreferrer">Releases</a>
+      </nav>
+    </div>
+  </footer>
+</body>
+</html>
