@@ -2,115 +2,126 @@ import Foundation
 import SwiftUI
 
 /// Mechanical Hi-Fi motion language for the Hush Editorial Vinyl Sleeve theme.
-/// Fast, critically damped, zero bounce (`DampingRatioNoBouncy`, `cubic-bezier(0.2, 0, 0, 1)`),
-/// with micro-feedback in `100–140ms`, state transitions in `200–280ms`, and nothing exceeding `350ms`.
+/// Conforms strictly to `MOTION.md`:
+/// - Physics reference: Braun / Teenage Engineering toggle (instant response, zero bounce, interruptible).
+/// - Base curve: `.snappy(duration: 0.16, extraBounce: 0)` or `cubic-bezier(0.22, 1, 0.36, 1)` at `0.15s`.
+/// - Hover / active micro-reactions: `0–60 ms` enter (`0.05s`), `100–120 ms` exit (`0.11s`).
+/// - Hard cut (`nil` / `0 ms`) for sidebar navigation, filtering, sorting, live resize, and genre chips.
+/// - `accessibilityReduceMotion` returns `nil` (instant state switch).
 public enum EditorialVinylMotion {
-    public static let stateChangeDuration: TimeInterval = 0.12
-    public static let surfaceEnterDuration: TimeInterval = 0.22
-    public static let surfaceExitDuration: TimeInterval = 0.16
-    public static let pressDuration: TimeInterval = 0.12
+    public static let hoverEnterDuration: TimeInterval = HushMotion.hoverEnter
+    public static let hoverExitDuration: TimeInterval = HushMotion.hoverExit
+    public static let numericDuration: TimeInterval = HushMotion.numeric
+    public static let settleDuration: TimeInterval = HushMotion.settle
+    public static let snappyDuration: TimeInterval = HushMotion.snappyDuration
+
+    public static let stateChangeDuration: TimeInterval = settleDuration
+    public static let surfaceEnterDuration: TimeInterval = snappyDuration
+    public static let surfaceExitDuration: TimeInterval = hoverExitDuration
+    public static let pressDuration: TimeInterval = hoverExitDuration
     public static let artworkHeroNamespaceID = "editorial.hero.artwork"
 
-    /// `120ms` crisp mechanical ease-out for tap feedback, chip switches, and hover states.
-    public static let stateChange: Animation = .timingCurve(0.2, 0.0, 0.0, 1.0, duration: stateChangeDuration)
+    /// Base crisp mechanical curve (`cubic-bezier(0.22, 1, 0.36, 1)`, `150ms`, zero bounce).
+    public static let stateChange: Animation = HushMotion.baseSettle
 
-    /// `220ms` `cubic-bezier(0.2, 0, 0, 1)` for archival print surfaces entering.
-    public static let surfaceEnter: Animation = .timingCurve(0.2, 0.0, 0.0, 1.0, duration: surfaceEnterDuration)
+    /// Base snappy mechanical spring (`160ms`, `extraBounce: 0`) for active markers & fixed segments.
+    public static let segmentIndicator: Animation = HushMotion.baseSnappy
 
-    /// `160ms` clean exit curve for dismissing surfaces.
-    public static let surfaceExit: Animation = .timingCurve(0.3, 0.0, 1.0, 1.0, duration: surfaceExitDuration)
+    /// Numeric counter rolling curve (`140ms`, zero bounce).
+    public static let numericTransition: Animation = .timingCurve(0.22, 1.0, 0.36, 1.0, duration: numericDuration)
 
-    /// Precision mechanical ease-out (`cubic-bezier(0.2, 0, 0, 1)`) for responsive UI transitions.
-    public static func emilEaseOut(duration: TimeInterval = 0.16) -> Animation {
-        .timingCurve(0.2, 0.0, 0.0, 1.0, duration: min(duration, 0.32))
+    /// Surface enter curve (`160ms`, zero bounce).
+    public static let surfaceEnter: Animation = HushMotion.baseSnappy
+
+    /// Clean exit curve (`110ms`).
+    public static let surfaceExit: Animation = .timingCurve(0.22, 1.0, 0.36, 1.0, duration: hoverExitDuration)
+
+    /// Precision mechanical ease-out (`cubic-bezier(0.22, 1, 0.36, 1)`).
+    public static func emilEaseOut(duration: TimeInterval = settleDuration) -> Animation {
+        .timingCurve(0.22, 1.0, 0.36, 1.0, duration: min(duration, 0.24))
     }
 
-    /// Critically damped mechanical tonearm spring — interruptible, zero bounce (`<= 260ms`).
-    public static let tonearmSpring: Animation = .spring(duration: 0.24, bounce: 0.0)
+    /// Asymmetric hover/active micro-reaction: `50ms` enter, `110ms` exit.
+    /// Returns `nil` when `reduceMotion` is enabled.
+    public static func hoverAnimation(isHovered: Bool, reduceMotion: Bool) -> Animation? {
+        guard !reduceMotion else { return nil }
+        return .timingCurve(
+            0.22, 1.0, 0.36, 1.0,
+            duration: isHovered ? hoverEnterDuration : hoverExitDuration
+        )
+    }
 
-    /// Archival sleeve matched-geometry spring for artwork hero transitions (`<= 300ms`, zero bounce).
-    public static let sleeveHeroSpring: Animation = .spring(duration: 0.28, bounce: 0.0)
+    /// Returns `numericTransition` (`0.14s`) normally, or `nil` while scrubbing / under Reduce Motion.
+    public static func numericAnimation(isEnabled: Bool, reduceMotion: Bool) -> Animation? {
+        guard isEnabled, !reduceMotion else { return nil }
+        return numericTransition
+    }
 
-    /// Respects Reduce Motion by replacing spatial/spring motion with a gentle opacity/color ease-out.
-    public static func animation(_ animation: Animation, reduceMotion: Bool) -> Animation {
-        if reduceMotion {
-            return .easeOut(duration: 0.12)
-        }
+    /// Respects Reduce Motion by returning `nil` (instant state switch with zero spatial travel or fade).
+    public static func animation(_ animation: Animation, reduceMotion: Bool) -> Animation? {
+        guard !reduceMotion else { return nil }
         return animation
     }
 
-    /// Asymmetric sheet transition: enters subtly from `scale(0.99)` + opacity,
-    /// exits cleanly with opacity; degrades to pure opacity under Reduce Motion.
+    /// Critically damped mechanical tonearm spring — interruptible, zero bounce.
+    public static let tonearmSpring: Animation = HushMotion.baseSnappy
+
+    /// Hard cut (`0 ms`) for screen swaps; kept for API compatibility.
     public static func sheetTransition(reduceMotion: Bool) -> AnyTransition {
-        if reduceMotion {
-            return .opacity
-        }
-        return .asymmetric(
-            insertion: .opacity.combined(with: .scale(scale: 0.99, anchor: .center)),
-            removal: .opacity
-        )
+        .identity
     }
 
-    /// Smooth GPU-cheap track metadata crossfade + subtle vertical nudge for the global player bar.
+    /// Clean subtle track metadata crossfade without vertical displacement under Reduce Motion.
     public static func trackChangeTransition(reduceMotion: Bool) -> AnyTransition {
         if reduceMotion {
-            return .opacity
+            return .identity
         }
-        return .asymmetric(
-            insertion: .opacity.combined(with: .offset(y: 4)),
-            removal: .opacity.combined(with: .offset(y: -4))
-        )
+        return .opacity
     }
 }
 
-/// Tactile press-scale button style (`scale(0.97)` on press) honoring Reduce Motion and disabled state.
+/// Tactile press button style for `1px`-bordered Swiss Editorial controls.
+/// Strictly forbids `scaleEffect` (preserves razor-sharp `1px` borders).
+/// Uses a crisp `1pt` vertical mechanical detent (`offset(y: isPressed ? 1 : 0)`).
 public struct EditorialTactileButtonStyle: ButtonStyle, Sendable {
-    public let pressedScale: CGFloat
-
-    public init(pressedScale: CGFloat = 0.97) {
-        self.pressedScale = pressedScale
+    public init(pressedScale: CGFloat = 1.0) {
+        _ = pressedScale
     }
 
     @MainActor
     public func makeBody(configuration: Configuration) -> some View {
-        EditorialTactileButtonBody(
-            configuration: configuration,
-            pressedScale: pressedScale
-        )
+        EditorialTactileButtonBody(configuration: configuration)
     }
 }
 
 @MainActor
 private struct EditorialTactileButtonBody: View {
     let configuration: ButtonStyleConfiguration
-    let pressedScale: CGFloat
 
     @Environment(\.isEnabled) private var isEnabled
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
-    private var resolvedScale: CGFloat {
-        guard isEnabled, configuration.isPressed, !reduceMotion else { return 1.0 }
-        return pressedScale
+    private var pressOffsetY: CGFloat {
+        guard isEnabled, configuration.isPressed, !reduceMotion else { return 0 }
+        return 1
     }
 
     var body: some View {
         configuration.label
-            .scaleEffect(resolvedScale)
+            .offset(y: pressOffsetY)
             .animation(
-                configuration.isPressed
-                    ? .timingCurve(0.2, 0.0, 0.0, 1.0, duration: 0.06)
-                    : EditorialVinylMotion.animation(
-                        EditorialVinylMotion.emilEaseOut(duration: EditorialVinylMotion.pressDuration),
-                        reduceMotion: reduceMotion
-                    ),
+                EditorialVinylMotion.hoverAnimation(
+                    isHovered: configuration.isPressed,
+                    reduceMotion: reduceMotion
+                ),
                 value: configuration.isPressed
             )
     }
 }
 
 /// Single calm vermilion square marker signaling live playback state.
-/// Mechanical and restrained: zero decorative looping animations; snaps crisply in `120ms`
-/// between active (`1.0` opacity) and paused (`0.30` in light, `0.45` in dark).
+/// Strictly `0px` square with zero `scaleEffect` and zero looping animation;
+/// snaps crisply between active (`1.0` opacity) and paused opacity.
 @MainActor
 public struct EditorialVermilionMarker: View {
     public let isPlaying: Bool
@@ -128,7 +139,6 @@ public struct EditorialVermilionMarker: View {
         Rectangle()
             .fill(palette.vermilion)
             .frame(width: size, height: size)
-            .scaleEffect(isPlaying || reduceMotion ? 1.0 : 0.88)
             .opacity(isPlaying ? 1.0 : palette.vermilionPausedOpacity)
             .animation(
                 EditorialVinylMotion.animation(EditorialVinylMotion.stateChange, reduceMotion: reduceMotion),
@@ -138,27 +148,65 @@ public struct EditorialVermilionMarker: View {
     }
 }
 
-/// Applies smooth tabular numeric rolling transitions (`contentTransition(.numericText())`) for
-/// timecodes, catalog indices, and DAC readouts while honoring Reduce Motion.
-public struct EditorialNumericTransitionModifier: ViewModifier {
+/// Applies tabular numeric rolling transitions (`contentTransition(.numericText())`) at `0.14s`
+/// for timecodes, catalog indices, and counters.
+/// Disabled (`animation: nil`) when `isActive == false` (e.g. during active scrubbing) or under Reduce Motion.
+public struct EditorialNumericTransitionModifier<V: Equatable>: ViewModifier {
     let countsDown: Bool
+    let isActive: Bool
+    let value: V?
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
-    public init(countsDown: Bool = false) {
+    public init(countsDown: Bool = false, isActive: Bool = true, value: V? = nil) {
         self.countsDown = countsDown
+        self.isActive = isActive
+        self.value = value
     }
 
     public func body(content: Content) -> some View {
-        if reduceMotion {
-            content
+        let shouldAnimate = isActive && !reduceMotion
+        if shouldAnimate {
+            if let value {
+                content
+                    .contentTransition(.numericText(countsDown: countsDown))
+                    .animation(EditorialVinylMotion.numericTransition, value: value)
+            } else {
+                content
+                    .contentTransition(.numericText(countsDown: countsDown))
+            }
         } else {
-            content.contentTransition(.numericText(countsDown: countsDown))
+            if let value {
+                content
+                    .contentTransition(.identity)
+                    .animation(nil, value: value)
+            } else {
+                content
+                    .contentTransition(.identity)
+            }
         }
     }
 }
 
 public extension View {
-    func editorialNumericTransition(countsDown: Bool = false) -> some View {
-        modifier(EditorialNumericTransitionModifier(countsDown: countsDown))
+    func editorialNumericTransition(countsDown: Bool = false, isActive: Bool = true) -> some View {
+        modifier(EditorialNumericTransitionModifier<Int>(countsDown: countsDown, isActive: isActive, value: nil))
+    }
+
+    func editorialNumericTransition<V: Equatable>(
+        value: V,
+        countsDown: Bool = false,
+        isActive: Bool = true
+    ) -> some View {
+        modifier(EditorialNumericTransitionModifier(countsDown: countsDown, isActive: isActive, value: value))
+    }
+
+    /// Replaces SF Symbol icons crisply without bounce; instant under Reduce Motion.
+    @ViewBuilder
+    func editorialSymbolReplace(reduceMotion: Bool) -> some View {
+        if reduceMotion {
+            self.contentTransition(.identity)
+        } else {
+            self.contentTransition(.symbolEffect(.replace))
+        }
     }
 }

@@ -167,7 +167,7 @@ public struct HushStrings: Equatable, Sendable {
     // MARK: - Playback Statuses
 
     public var statusPlaying: String { isRU ? "ИГРАЕТ" : "PLAYING" }
-    public var statusPaused: String { isRU ? "ПАУЗА" : "PAUSED" }
+    public var statusPaused: String { isRU ? "НА ПАУЗЕ" : "PAUSED" }
     public var statusStandby: String { isRU ? "ОЖИДАНИЕ" : "STANDBY" }
 
     // MARK: - Sidebar & Navigation
@@ -194,7 +194,7 @@ public struct HushStrings: Equatable, Sendable {
     public var actionCue: String { isRU ? "ПУСК" : "CUE" }
     public var actionPlay: String { isRU ? "ПУСК" : "PLAY" }
     public var actionPause: String { isRU ? "ПАУЗА" : "PAUSE" }
-    public var actionResume: String { isRU ? "ДАЛЕЕ" : "RESUME" }
+    public var actionResume: String { isRU ? "ПРОДОЛЖИТЬ" : "RESUME" }
     public var actionPrev: String { isRU ? "НАЗАД" : "PREV" }
     public var actionNext: String { isRU ? "ДАЛЕЕ" : "NEXT" }
     public var actionClear: String { isRU ? "СБРОС" : "CLEAR" }

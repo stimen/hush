@@ -65,6 +65,7 @@ public struct EditorialPrimaryButton: View {
     public let isDisabled: Bool
     public let action: () -> Void
 
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.editorialPalette) private var palette
     @State private var isHovered: Bool = false
 
@@ -86,6 +87,7 @@ public struct EditorialPrimaryButton: View {
                 if let systemImage {
                     Image(systemName: systemImage)
                         .font(.system(size: 12, weight: .medium))
+                        .editorialSymbolReplace(reduceMotion: reduceMotion)
                 }
                 Text(title.uppercased())
                     .editorialLabelLG()
@@ -106,7 +108,7 @@ public struct EditorialPrimaryButton: View {
         .opacity(isDisabled ? 0.42 : 1.0)
         .hushPointerCursor(!isDisabled)
         .onHover { hovering in
-            withAnimation(EditorialVinylMotion.stateChange) {
+            withAnimation(EditorialVinylMotion.hoverAnimation(isHovered: hovering, reduceMotion: reduceMotion)) {
                 isHovered = hovering
             }
         }
@@ -122,6 +124,7 @@ public struct EditorialOutlineButton: View {
     public let showVermilionIndicator: Bool
     public let action: () -> Void
 
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.editorialPalette) private var palette
     @State private var isHovered: Bool = false
 
@@ -167,6 +170,7 @@ public struct EditorialOutlineButton: View {
                 if let systemImage {
                     Image(systemName: systemImage)
                         .font(.system(size: 12, weight: .medium))
+                        .editorialSymbolReplace(reduceMotion: reduceMotion)
                 }
                 Text(title.uppercased())
                     .editorialLabelSM()
@@ -185,7 +189,7 @@ public struct EditorialOutlineButton: View {
         .buttonStyle(EditorialTactileButtonStyle())
         .hushPointerCursor()
         .onHover { hovering in
-            withAnimation(EditorialVinylMotion.stateChange) {
+            withAnimation(EditorialVinylMotion.hoverAnimation(isHovered: hovering, reduceMotion: reduceMotion)) {
                 isHovered = hovering
             }
         }
@@ -336,16 +340,17 @@ public struct EditorialArtworkFrame: View {
 }
 
 /// Precision Hi-Fi thin interactive scrubber (`2pt` resting, smoothly thickens to `4pt` on hover/drag
-/// with a vertical vermilion cursor tick and floating hover timecode, `20pt` invisible hitbox).
-/// Isolated `TimelineView` keeps 60Hz interpolation strictly inside this leaf view.
+/// with a persistent `2pt` vermilion playhead needle and floating hover timecode, `20pt` invisible hitbox).
+/// Supports direct leaf `playerStore` observation so 60Hz ticks and scrubbing never invalidate parent views.
 @MainActor
 public struct EditorialThinScrubberView: View {
-    public let anchor: PlaybackAnchor?
-    public let duration: TimeInterval
-    public let isPlaying: Bool
-    public let isScrubbing: Bool
-    public let scrubPreviewTime: TimeInterval
-    public let isEnabled: Bool
+    private let playerStore: PlayerStore?
+    private let staticAnchor: PlaybackAnchor?
+    private let staticDuration: TimeInterval
+    private let staticIsPlaying: Bool
+    private let staticIsScrubbing: Bool
+    private let staticScrubPreviewTime: TimeInterval
+    private let staticIsEnabled: Bool
     public let alignment: Alignment
     public let onBeginScrubbing: (TimeInterval) -> Void
     public let onUpdateScrubbing: (TimeInterval) -> Void
@@ -356,6 +361,24 @@ public struct EditorialThinScrubberView: View {
     @State private var isHovered: Bool = false
     @State private var hoverLocationX: CGFloat? = nil
     @State private var isDraggingLocal: Bool = false
+
+    /// Leaf-isolated initializer observing `playerStore` directly inside this view's `body`.
+    public init(
+        playerStore: PlayerStore,
+        alignment: Alignment = .center
+    ) {
+        self.playerStore = playerStore
+        self.staticAnchor = nil
+        self.staticDuration = 0
+        self.staticIsPlaying = false
+        self.staticIsScrubbing = false
+        self.staticScrubPreviewTime = 0
+        self.staticIsEnabled = true
+        self.alignment = alignment
+        self.onBeginScrubbing = { playerStore.beginScrubbing(to: $0) }
+        self.onUpdateScrubbing = { playerStore.updateScrubbing(to: $0) }
+        self.onEndScrubbing = { playerStore.endScrubbing(at: $0) }
+    }
 
     public init(
         anchor: PlaybackAnchor?,
@@ -369,28 +392,73 @@ public struct EditorialThinScrubberView: View {
         onUpdateScrubbing: @escaping (TimeInterval) -> Void,
         onEndScrubbing: @escaping (TimeInterval) -> Void
     ) {
-        self.anchor = anchor
-        self.duration = duration
-        self.isPlaying = isPlaying
-        self.isScrubbing = isScrubbing
-        self.scrubPreviewTime = scrubPreviewTime
-        self.isEnabled = isEnabled
+        self.playerStore = nil
+        self.staticAnchor = anchor
+        self.staticDuration = duration
+        self.staticIsPlaying = isPlaying
+        self.staticIsScrubbing = isScrubbing
+        self.staticScrubPreviewTime = scrubPreviewTime
+        self.staticIsEnabled = isEnabled
         self.alignment = alignment
         self.onBeginScrubbing = onBeginScrubbing
         self.onUpdateScrubbing = onUpdateScrubbing
         self.onEndScrubbing = onEndScrubbing
     }
 
+    private var anchor: PlaybackAnchor? {
+        playerStore?.playbackAnchor ?? staticAnchor
+    }
+
+    private var duration: TimeInterval {
+        if let playerStore {
+            if playerStore.duration > 0 { return playerStore.duration }
+            return playerStore.currentTrack?.duration ?? 0
+        }
+        return staticDuration
+    }
+
+    private var isPlaying: Bool {
+        playerStore?.isPlaying ?? staticIsPlaying
+    }
+
+    private var isScrubbing: Bool {
+        playerStore?.isScrubbing ?? staticIsScrubbing
+    }
+
+    private var scrubPreviewTime: TimeInterval {
+        playerStore?.scrubPreviewTime ?? staticScrubPreviewTime
+    }
+
+    private var isEnabled: Bool {
+        if let playerStore {
+            return playerStore.currentTrack != nil && duration > 0
+        }
+        return staticIsEnabled
+    }
+
     public var body: some View {
+        let activeAnchor = anchor
+        let activeDuration = duration
+        let activePlaying = isPlaying
+        let activeScrubbing = isScrubbing
+        let activeScrubPreview = scrubPreviewTime
+        let enabled = isEnabled
+
         TimelineView(
             .animation(
                 minimumInterval: 1.0 / 60.0,
-                paused: !isPlaying || isScrubbing || isDraggingLocal || duration <= 0
+                paused: !activePlaying || activeScrubbing || isDraggingLocal || activeDuration <= 0
             )
         ) { _ in
-            let currentTime = resolvedTime()
-            let fraction = resolvedFraction(for: currentTime)
-            let isActive = isEnabled && (isHovered || isScrubbing || isDraggingLocal)
+            let currentTime = resolvedTime(
+                anchor: activeAnchor,
+                duration: activeDuration,
+                isPlaying: activePlaying,
+                isScrubbing: activeScrubbing,
+                scrubPreviewTime: activeScrubPreview
+            )
+            let fraction = resolvedFraction(for: currentTime, duration: activeDuration)
+            let isActive = enabled && (isHovered || activeScrubbing || isDraggingLocal)
             let barHeight: CGFloat = isActive ? 4 : 2
 
             GeometryReader { geometry in
@@ -398,17 +466,17 @@ public struct EditorialThinScrubberView: View {
                 let fillWidth = max(0, min(trackWidth, fraction * trackWidth))
                 let hoverX = hoverLocationX.map { min(max($0, 0), trackWidth) }
                 let previewTime: TimeInterval? = {
-                    guard isEnabled, duration > 0 else { return nil }
-                    if isDraggingLocal || isScrubbing {
+                    guard enabled, activeDuration > 0 else { return nil }
+                    if isDraggingLocal || activeScrubbing {
                         return currentTime
                     }
                     if let hoverX {
-                        return targetTime(forLocationX: hoverX, trackWidth: trackWidth)
+                        return targetTime(forLocationX: hoverX, trackWidth: trackWidth, duration: activeDuration)
                     }
                     return nil
                 }()
                 let cursorX: CGFloat? = {
-                    if isDraggingLocal || isScrubbing {
+                    if isDraggingLocal || activeScrubbing {
                         return fillWidth
                     }
                     return hoverX
@@ -416,36 +484,35 @@ public struct EditorialThinScrubberView: View {
 
                 ZStack(alignment: alignment) {
                     Color.clear
-                        .frame(height: 20)
+                        .frame(height: 18)
 
                     ZStack(alignment: .leading) {
                         Rectangle()
-                            .fill(palette.borderHairline)
+                            .fill(isActive ? palette.borderPrimary.opacity(0.35) : palette.borderHairline)
                             .frame(height: barHeight)
 
                         Rectangle()
                             .fill(palette.scrubberFill)
                             .frame(width: fillWidth, height: barHeight)
 
-                        if isActive {
-                            // Crisp vertical vermilion playhead needle at active position
+                        // Persistent crisp vertical vermilion playhead marker so the seek bar stays readable at rest
+                        if enabled {
                             Rectangle()
                                 .fill(palette.vermilion)
-                                .frame(width: 2, height: 10)
+                                .frame(width: (isDraggingLocal || activeScrubbing) ? 3 : 2, height: isActive ? 12 : 8)
                                 .offset(x: min(max(fillWidth - 1, 0), max(0, trackWidth - 2)))
                         }
 
-                        if let cursorX, isHovered && !isDraggingLocal && isEnabled {
-                            // Hover ghost cursor tick
+                        if let cursorX, isHovered && !isDraggingLocal && enabled {
                             Rectangle()
                                 .fill(palette.scrubberFill.opacity(0.65))
-                                .frame(width: 1, height: 8)
+                                .frame(width: 1, height: 10)
                                 .offset(x: min(max(cursorX, 0), max(0, trackWidth - 1)))
                         }
                     }
-                    .frame(height: 10, alignment: alignment)
+                    .frame(height: 12, alignment: alignment)
                     .animation(
-                        EditorialVinylMotion.animation(EditorialVinylMotion.stateChange, reduceMotion: reduceMotion),
+                        EditorialVinylMotion.hoverAnimation(isHovered: isActive, reduceMotion: reduceMotion),
                         value: isActive
                     )
 
@@ -453,38 +520,42 @@ public struct EditorialThinScrubberView: View {
                         let clampedLabelX = min(max(cursorX, 28), max(28, trackWidth - 28))
                         Text(EditorialVinylFormatting.formatEditorialDuration(previewTime))
                             .editorialLabelSM()
+                            .monospacedDigit()
+                            .editorialNumericTransition(
+                                value: EditorialVinylFormatting.formatEditorialDuration(previewTime),
+                                isActive: !(isDraggingLocal || activeScrubbing)
+                            )
                             .foregroundStyle(palette.controlOnFill)
                             .padding(.horizontal, 6)
                             .padding(.vertical, 2)
                             .background(palette.controlFill)
-                            .position(x: clampedLabelX, y: -12)
+                            .position(x: clampedLabelX, y: -14)
                             .allowsHitTesting(false)
-                            .transition(.opacity)
                     }
                 }
                 .contentShape(Rectangle())
-                .hushPointerCursor(isEnabled)
+                .hushPointerCursor(enabled)
                 .onContinuousHover { phase in
                     switch phase {
                     case .active(let location):
                         if !isHovered {
-                            withAnimation(EditorialVinylMotion.animation(EditorialVinylMotion.stateChange, reduceMotion: reduceMotion)) {
+                            withAnimation(EditorialVinylMotion.hoverAnimation(isHovered: true, reduceMotion: reduceMotion)) {
                                 isHovered = true
                             }
                         }
                         hoverLocationX = location.x
                     case .ended:
-                        withAnimation(EditorialVinylMotion.animation(EditorialVinylMotion.stateChange, reduceMotion: reduceMotion)) {
+                        withAnimation(EditorialVinylMotion.hoverAnimation(isHovered: false, reduceMotion: reduceMotion)) {
                             isHovered = false
                         }
                         hoverLocationX = nil
                     }
                 }
-                .gesture(
+                .highPriorityGesture(
                     DragGesture(minimumDistance: 0)
                         .onChanged { value in
-                            guard isEnabled, duration > 0 else { return }
-                            let target = targetTime(forLocationX: value.location.x, trackWidth: trackWidth)
+                            guard enabled, activeDuration > 0 else { return }
+                            let target = targetTime(forLocationX: value.location.x, trackWidth: trackWidth, duration: activeDuration)
                             hoverLocationX = value.location.x
                             if !isDraggingLocal {
                                 isDraggingLocal = true
@@ -494,21 +565,37 @@ public struct EditorialThinScrubberView: View {
                             }
                         }
                         .onEnded { value in
-                            guard isEnabled, duration > 0 else {
+                            guard enabled, activeDuration > 0 else {
                                 isDraggingLocal = false
                                 return
                             }
-                            let target = targetTime(forLocationX: value.location.x, trackWidth: trackWidth)
+                            let target = targetTime(forLocationX: value.location.x, trackWidth: trackWidth, duration: activeDuration)
                             isDraggingLocal = false
                             onEndScrubbing(target)
                         }
                 )
+                .accessibilityElement(children: .ignore)
+                .accessibilityLabel("Track position")
+                .accessibilityValue(
+                    "\(EditorialVinylFormatting.formatEditorialDuration(currentTime)) of \(EditorialVinylFormatting.formatEditorialDuration(activeDuration))"
+                )
+                .accessibilityAdjustableAction { direction in
+                    guard enabled, activeDuration > 0 else { return }
+                    let delta: TimeInterval = direction == .increment ? 5 : -5
+                    onEndScrubbing(min(max(currentTime + delta, 0), activeDuration))
+                }
             }
-            .frame(height: 20)
+            .frame(height: 18)
         }
     }
 
-    private func resolvedTime() -> TimeInterval {
+    private func resolvedTime(
+        anchor: PlaybackAnchor?,
+        duration: TimeInterval,
+        isPlaying: Bool,
+        isScrubbing: Bool,
+        scrubPreviewTime: TimeInterval
+    ) -> TimeInterval {
         guard duration > 0 else { return 0 }
         if isScrubbing || isDraggingLocal {
             return min(max(scrubPreviewTime, 0), duration)
@@ -521,12 +608,12 @@ public struct EditorialThinScrubberView: View {
         return min(max(anchor.trackTime, 0), duration)
     }
 
-    private func resolvedFraction(for time: TimeInterval) -> CGFloat {
+    private func resolvedFraction(for time: TimeInterval, duration: TimeInterval) -> CGFloat {
         guard duration > 0 else { return 0 }
         return CGFloat(min(max(time / duration, 0), 1))
     }
 
-    private func targetTime(forLocationX locationX: CGFloat, trackWidth: CGFloat) -> TimeInterval {
+    private func targetTime(forLocationX locationX: CGFloat, trackWidth: CGFloat, duration: TimeInterval) -> TimeInterval {
         guard duration > 0, trackWidth > 0 else { return 0 }
         let ratio = min(max(locationX / trackWidth, 0), 1)
         return TimeInterval(ratio) * duration

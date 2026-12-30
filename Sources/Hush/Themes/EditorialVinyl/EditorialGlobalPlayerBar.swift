@@ -2,9 +2,13 @@ import QuartzCore
 import SwiftUI
 
 /// Persistent full-width global bottom player bar (`60pt`) for the Editorial Vinyl macOS shell.
-/// Visible across `Archive`, `Album`, `Lyrics`, and `Queue` (hidden in full-screen `Now Playing` / Focus).
-/// Features a hover-thickening precision scrubber along its top edge, horizontal track/artist info,
-/// mechanical `PREV / PAUSE / NEXT` controls, live tabular timecode, and quick `NOW PLAYING` / `QUEUE` triggers.
+/// Conforms to `MOTION.md`:
+/// - High-frequency `playerStore` reads (`playbackAnchor`, `isScrubbing`, `scrubPreviewTime`, `volume`)
+///   are strictly isolated inside leaf subviews so scrubbing and timer ticks never redraw the whole bar.
+/// - Clear 1px-aesthetic top-edge scrubber with persistent vermilion playhead and generous drag hitbox.
+/// - Zero `scaleEffect` on `1px`-bordered buttons; crisp fill/text inversion + `1pt` press offset.
+/// - Play/Pause icon swaps use `.contentTransition(.symbolEffect(.replace))` without bounce.
+/// - `.numericText` transition (`0.14s`) is disabled (`animation: nil`) while `isScrubbing == true`.
 @MainActor
 public struct EditorialGlobalPlayerBar: View {
     public let playerStore: PlayerStore
@@ -14,12 +18,7 @@ public struct EditorialGlobalPlayerBar: View {
     public let onOpenSleeve: (String) -> Void
     public let onToggleQueue: () -> Void
 
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.editorialPalette) private var palette
-    @Environment(\.l10n) private var l10n
-    @State private var isMetaHovered: Bool = false
-    @State private var isVolumePopoverPresented: Bool = false
-    @State private var lastNonZeroVolume: Float = 0.85
 
     public init(
         playerStore: PlayerStore,
@@ -37,81 +36,85 @@ public struct EditorialGlobalPlayerBar: View {
         self.onToggleQueue = onToggleQueue
     }
 
-    private var effectiveDuration: TimeInterval {
-        if playerStore.duration > 0 {
-            return playerStore.duration
-        }
-        return playerStore.currentTrack?.duration ?? 0
-    }
-
     public var body: some View {
-        let track = playerStore.currentTrack
-        let duration = effectiveDuration
-
-        VStack(spacing: 0) {
-            // Top-edge interactive scrubber (`2pt` resting -> `4pt` hover)
-            ZStack(alignment: .top) {
+        ZStack(alignment: .top) {
+            VStack(spacing: 0) {
                 Rectangle()
                     .fill(palette.borderPrimary)
                     .frame(height: EditorialVinylSpacing.borderPrimary)
 
-                EditorialThinScrubberView(
-                    anchor: playerStore.playbackAnchor,
-                    duration: duration,
-                    isPlaying: playerStore.isPlaying,
-                    isScrubbing: playerStore.isScrubbing,
-                    scrubPreviewTime: playerStore.scrubPreviewTime,
-                    isEnabled: track != nil && duration > 0,
-                    alignment: .top,
-                    onBeginScrubbing: { playerStore.beginScrubbing(to: $0) },
-                    onUpdateScrubbing: { playerStore.updateScrubbing(to: $0) },
-                    onEndScrubbing: { playerStore.endScrubbing(at: $0) }
-                )
-            }
-            .frame(height: 2, alignment: .top)
-            .zIndex(2)
-
-            HStack(spacing: EditorialVinylSpacing.gutterMD) {
-                // Left: Mini cover + horizontal track title & uppercase artist
-                trackIdentityCluster(track: track)
+                HStack(spacing: EditorialVinylSpacing.gutterMD) {
+                    // Left: Mini cover + horizontal track title & uppercase artist
+                    EditorialBarTrackIdentity(
+                        playerStore: playerStore,
+                        libraryStore: libraryStore,
+                        onOpenFocusMode: onOpenFocusMode,
+                        onOpenSleeve: onOpenSleeve
+                    )
                     .frame(minWidth: 150, maxWidth: .infinity, alignment: .leading)
 
-                // Center: Mechanical transport buttons (ViewThatFits: full labeled -> icon-only)
-                transportControls(hasTrack: track != nil)
-                    .layoutPriority(1)
+                    // Center: Mechanical transport buttons (ViewThatFits: full labeled -> icon-only)
+                    EditorialBarTransportCluster(playerStore: playerStore)
+                        .layoutPriority(1)
 
-                // Right: Live tabular timecode + quick utilities
-                trailingStatusCluster(track: track, duration: duration)
-                    .frame(minWidth: 150, maxWidth: .infinity, alignment: .trailing)
-            }
-            .padding(.horizontal, EditorialVinylSpacing.gutterLG)
-            .frame(height: EditorialVinylSpacing.globalBarHeight - 2)
-            .background {
-                palette.surfaceElevated
-                    .contentShape(Rectangle())
-                    .onTapGesture {
-                        if track != nil {
-                            onOpenFocusMode()
-                        }
+                    // Right: Live tabular timecode + volume + quick utilities
+                    HStack(spacing: EditorialVinylSpacing.gutterSM) {
+                        EditorialBarTimecodeView(playerStore: playerStore)
+
+                        EditorialBarVolumeCluster(playerStore: playerStore)
+
+                        EditorialBarUtilityButtons(
+                            playerStore: playerStore,
+                            activeScreen: activeScreen,
+                            onToggleQueue: onToggleQueue,
+                            onOpenFocusMode: onOpenFocusMode
+                        )
                     }
+                    .frame(minWidth: 150, maxWidth: .infinity, alignment: .trailing)
+                }
+                .padding(.horizontal, EditorialVinylSpacing.gutterLG)
+                .frame(height: EditorialVinylSpacing.globalBarHeight - EditorialVinylSpacing.borderPrimary)
+                .background {
+                    palette.surfaceElevated
+                        .contentShape(Rectangle())
+                        .onTapGesture {
+                            if playerStore.currentTrack != nil {
+                                onOpenFocusMode()
+                            }
+                        }
+                }
             }
-            .hushPointerCursor(track != nil)
+
+            // Dedicated top-edge scrubber layered above the bar tap gesture so dragging never opens Focus Mode.
+            EditorialThinScrubberView(
+                playerStore: playerStore,
+                alignment: .top
+            )
+            .offset(y: -4)
+            .zIndex(20)
         }
         .frame(height: EditorialVinylSpacing.globalBarHeight)
         .frame(maxWidth: .infinity)
         .background(palette.surfaceElevated)
-        .onChange(of: playerStore.volume) { _, newValue in
-            if newValue > 0.01 {
-                lastNonZeroVolume = newValue
-            }
-        }
     }
+}
 
-    // MARK: - Left Track Identity
+// MARK: - Isolated Left Track Identity
 
-    @ViewBuilder
-    private func trackIdentityCluster(track: Track?) -> some View {
-        if let track {
+@MainActor
+private struct EditorialBarTrackIdentity: View {
+    let playerStore: PlayerStore
+    let libraryStore: LibraryStore
+    let onOpenFocusMode: () -> Void
+    let onOpenSleeve: (String) -> Void
+
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.editorialPalette) private var palette
+    @Environment(\.l10n) private var l10n
+    @State private var isMetaHovered: Bool = false
+
+    var body: some View {
+        if let track = playerStore.currentTrack {
             Button {
                 onOpenFocusMode()
             } label: {
@@ -141,11 +144,7 @@ public struct EditorialGlobalPlayerBar: View {
 
                         Text("\(track.artist.uppercased()) · \(track.albumTitle.uppercased())")
                             .editorialLabelSM()
-                            .foregroundStyle(
-                                isMetaHovered
-                                    ? palette.textPrimary
-                                    : palette.textMuted
-                            )
+                            .foregroundStyle(isMetaHovered ? palette.textPrimary : palette.textMuted)
                             .lineLimit(1)
                             .truncationMode(.tail)
                     }
@@ -157,18 +156,19 @@ public struct EditorialGlobalPlayerBar: View {
             .buttonStyle(.plain)
             .hushPointerCursor()
             .onHover { hovering in
-                withAnimation(EditorialVinylMotion.animation(EditorialVinylMotion.stateChange, reduceMotion: reduceMotion)) {
+                withAnimation(EditorialVinylMotion.hoverAnimation(isHovered: hovering, reduceMotion: reduceMotion)) {
                     isMetaHovered = hovering
                 }
             }
             .animation(
-                EditorialVinylMotion.animation(EditorialVinylMotion.surfaceEnter, reduceMotion: reduceMotion),
+                EditorialVinylMotion.animation(EditorialVinylMotion.stateChange, reduceMotion: reduceMotion),
                 value: track.id
             )
             .help("Open Now Playing: \(track.title) — \(track.artist)")
+            .accessibilityLabel("\(track.title), \(track.artist), \(track.albumTitle)")
             .contextMenu {
-                Button("Open Now Playing", action: onOpenFocusMode)
-                Button("Open Album") {
+                Button(l10n.menuOpenNowPlaying, action: onOpenFocusMode)
+                Button(l10n.menuOpenAlbum) {
                     onOpenSleeve(track.albumID)
                 }
             }
@@ -199,33 +199,64 @@ public struct EditorialGlobalPlayerBar: View {
                         .lineLimit(1)
                 }
             }
+            .accessibilityElement(children: .combine)
         }
     }
+}
 
-    // MARK: - Center Transport Controls (ViewThatFits: Full -> Icon-Only)
+// MARK: - Isolated Center Transport Controls
 
-    private func transportControls(hasTrack: Bool) -> some View {
+@MainActor
+private struct EditorialBarTransportCluster: View {
+    let playerStore: PlayerStore
+
+    @Environment(\.l10n) private var l10n
+
+    var body: some View {
+        let hasTrack = playerStore.currentTrack != nil
+        let isPlaying = playerStore.isPlaying
+        let canGoPrevious = playerStore.queueStore.canGoPrevious
+        let canGoNext = playerStore.queueStore.canGoNext
+
         ViewThatFits(in: .horizontal) {
-            transportCluster(hasTrack: hasTrack, showsLabels: true)
-            transportCluster(hasTrack: hasTrack, showsLabels: false)
+            transportCluster(
+                hasTrack: hasTrack,
+                isPlaying: isPlaying,
+                canGoPrevious: canGoPrevious,
+                canGoNext: canGoNext,
+                showsLabels: true
+            )
+            transportCluster(
+                hasTrack: hasTrack,
+                isPlaying: isPlaying,
+                canGoPrevious: canGoPrevious,
+                canGoNext: canGoNext,
+                showsLabels: false
+            )
         }
     }
 
-    private func transportCluster(hasTrack: Bool, showsLabels: Bool) -> some View {
+    private func transportCluster(
+        hasTrack: Bool,
+        isPlaying: Bool,
+        canGoPrevious: Bool,
+        canGoNext: Bool,
+        showsLabels: Bool
+    ) -> some View {
         HStack(spacing: EditorialVinylSpacing.gutterXS) {
             EditorialBarTransportButton(
                 label: l10n.actionPrev,
                 systemImage: "backward.end.fill",
                 isPrimary: false,
-                isDisabled: !playerStore.queueStore.canGoPrevious,
+                isDisabled: !canGoPrevious,
                 showsLabel: showsLabels
             ) {
                 playerStore.previousTrack()
             }
 
             EditorialBarTransportButton(
-                label: playerStore.isPlaying ? l10n.actionPause : l10n.actionPlay,
-                systemImage: playerStore.isPlaying ? "pause.fill" : "play.fill",
+                label: isPlaying ? l10n.actionPause : l10n.actionPlay,
+                systemImage: isPlaying ? "pause.fill" : "play.fill",
                 isPrimary: hasTrack,
                 isDisabled: !hasTrack,
                 showsLabel: showsLabels
@@ -239,85 +270,131 @@ public struct EditorialGlobalPlayerBar: View {
                 label: l10n.actionNext,
                 systemImage: "forward.end.fill",
                 isPrimary: false,
-                isDisabled: !playerStore.queueStore.canGoNext,
+                isDisabled: !canGoNext,
                 showsLabel: showsLabels
             ) {
                 playerStore.nextTrack()
             }
         }
     }
+}
 
-    // MARK: - Trailing Timecode & Utilities
+@MainActor
+private struct EditorialBarTransportButton: View {
+    let label: String
+    let systemImage: String
+    let isPrimary: Bool
+    let isDisabled: Bool
+    var showsLabel: Bool = true
+    let action: () -> Void
 
-    private func trailingStatusCluster(track: Track?, duration: TimeInterval) -> some View {
-        let isShuffleOn = playerStore.queueStore.isShuffleEnabled
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.editorialPalette) private var palette
+    @State private var isHovered: Bool = false
 
-        return HStack(spacing: EditorialVinylSpacing.gutterSM) {
-            EditorialBarTimecodeView(
-                anchor: playerStore.playbackAnchor,
-                duration: duration,
-                isPlaying: playerStore.isPlaying,
-                isScrubbing: playerStore.isScrubbing,
-                scrubPreviewTime: playerStore.scrubPreviewTime,
-                hasTrack: track != nil
-            )
+    private var background: Color {
+        if isPrimary && !isDisabled {
+            return isHovered ? palette.controlFillHover : palette.controlFill
+        }
+        return (isHovered && !isDisabled) ? palette.surfaceDim : palette.surfaceElevated
+    }
 
-            ViewThatFits(in: .horizontal) {
-                inlineVolumeControl
-                compactVolumeButton
+    private var foreground: Color {
+        (isPrimary && !isDisabled) ? palette.controlOnFill : palette.textPrimary
+    }
+
+    var body: some View {
+        Button(action: action) {
+            HStack(spacing: showsLabel ? 6 : 0) {
+                Image(systemName: systemImage)
+                    .font(.system(size: 11, weight: .medium))
+                    .editorialSymbolReplace(reduceMotion: reduceMotion)
+                if showsLabel {
+                    Text(label)
+                        .editorialLabelSM()
+                        .lineLimit(1)
+                        .fixedSize(horizontal: true, vertical: false)
+                }
             }
+            .foregroundStyle(foreground)
+            .padding(.horizontal, showsLabel ? (isPrimary ? 14 : 10) : 0)
+            .frame(minWidth: showsLabel ? nil : 32, minHeight: 32)
+            .frame(height: 32)
+            .background(background)
+            .overlay {
+                Rectangle()
+                    .strokeBorder(palette.borderPrimary, lineWidth: EditorialVinylSpacing.borderSecondary)
+            }
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(EditorialTactileButtonStyle())
+        .disabled(isDisabled)
+        .opacity(isDisabled ? 0.36 : 1.0)
+        .hushPointerCursor(!isDisabled)
+        .onHover { hovering in
+            withAnimation(EditorialVinylMotion.hoverAnimation(isHovered: hovering, reduceMotion: reduceMotion)) {
+                isHovered = hovering
+            }
+        }
+        .help(label)
+        .accessibilityLabel(label)
+    }
+}
 
+// MARK: - Isolated Trailing Utilities
+
+@MainActor
+private struct EditorialBarUtilityButtons: View {
+    let playerStore: PlayerStore
+    let activeScreen: EditorialVinylScreen
+    let onToggleQueue: () -> Void
+    let onOpenFocusMode: () -> Void
+
+    @Environment(\.editorialPalette) private var palette
+    @Environment(\.l10n) private var l10n
+
+    var body: some View {
+        let isShuffleOn = playerStore.queueStore.isShuffleEnabled
+        let hasTrack = playerStore.currentTrack != nil
+
+        HStack(spacing: EditorialVinylSpacing.gutterSM) {
             Button {
                 playerStore.queueStore.toggleShuffle()
             } label: {
                 Image(systemName: "shuffle")
                     .font(.system(size: 12, weight: .medium))
-                    .foregroundStyle(
-                        isShuffleOn
-                            ? palette.controlOnFill
-                            : palette.textPrimary
-                    )
+                    .foregroundStyle(isShuffleOn ? palette.controlOnFill : palette.textPrimary)
                     .frame(width: 30, height: 30)
-                    .background(
-                        isShuffleOn
-                            ? palette.controlFill
-                            : Color.clear
-                    )
+                    .background(isShuffleOn ? palette.controlFill : Color.clear)
                     .overlay {
                         Rectangle()
                             .strokeBorder(palette.borderPrimary, lineWidth: EditorialVinylSpacing.borderSecondary)
                     }
                     .contentShape(Rectangle())
             }
-            .buttonStyle(EditorialTactileButtonStyle(pressedScale: 0.96))
+            .buttonStyle(EditorialTactileButtonStyle())
             .hushPointerCursor()
             .help(l10n.actionShuffle)
             .accessibilityLabel(l10n.actionShuffle)
+            .accessibilityAddTraits(isShuffleOn ? .isSelected : [])
 
             Button(action: onToggleQueue) {
                 Image(systemName: "list.bullet")
                     .font(.system(size: 13, weight: .medium))
-                    .foregroundStyle(
-                        activeScreen == .queue
-                            ? palette.controlOnFill
-                            : palette.textPrimary
-                    )
+                    .foregroundStyle(activeScreen == .queue ? palette.controlOnFill : palette.textPrimary)
                     .frame(width: 30, height: 30)
-                    .background(
-                        activeScreen == .queue
-                            ? palette.controlFill
-                            : Color.clear
-                    )
+                    .background(activeScreen == .queue ? palette.controlFill : Color.clear)
                     .overlay {
                         Rectangle()
                             .strokeBorder(palette.borderPrimary, lineWidth: EditorialVinylSpacing.borderSecondary)
                     }
                     .contentShape(Rectangle())
             }
-            .buttonStyle(EditorialTactileButtonStyle(pressedScale: 0.96))
+            .buttonStyle(EditorialTactileButtonStyle())
             .hushPointerCursor()
             .help("Toggle Queue (⌘U)")
-            .accessibilityLabel("Queue")
+            .accessibilityLabel(l10n.navQueue)
+            .accessibilityAddTraits(activeScreen == .queue ? .isSelected : [])
 
             Button(action: onOpenFocusMode) {
                 Image(systemName: "arrow.up.left.and.arrow.down.right")
@@ -330,16 +407,27 @@ public struct EditorialGlobalPlayerBar: View {
                     }
                     .contentShape(Rectangle())
             }
-            .buttonStyle(EditorialTactileButtonStyle(pressedScale: 0.96))
-            .disabled(track == nil)
-            .opacity(track == nil ? 0.35 : 1.0)
-            .hushPointerCursor(track != nil)
+            .buttonStyle(EditorialTactileButtonStyle())
+            .disabled(!hasTrack)
+            .opacity(hasTrack ? 1.0 : 0.35)
+            .hushPointerCursor(hasTrack)
             .help("Open Now Playing (⌘E)")
-            .accessibilityLabel("Now Playing")
+            .accessibilityLabel(l10n.navNowPlaying)
         }
     }
+}
 
-    // MARK: - Volume Control
+// MARK: - Isolated Volume Cluster
+
+@MainActor
+private struct EditorialBarVolumeCluster: View {
+    let playerStore: PlayerStore
+
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.editorialPalette) private var palette
+    @Environment(\.l10n) private var l10n
+    @State private var isVolumePopoverPresented: Bool = false
+    @State private var lastNonZeroVolume: Float = 0.85
 
     private var volumeSymbolName: String {
         let vol = playerStore.volume
@@ -378,11 +466,24 @@ public struct EditorialGlobalPlayerBar: View {
         }
     }
 
+    var body: some View {
+        ViewThatFits(in: .horizontal) {
+            inlineVolumeControl
+            compactVolumeButton
+        }
+        .onChange(of: playerStore.volume) { _, newValue in
+            if newValue > 0.01 {
+                lastNonZeroVolume = newValue
+            }
+        }
+    }
+
     private var inlineVolumeControl: some View {
         HStack(spacing: 6) {
             Button(action: toggleMute) {
                 Image(systemName: volumeSymbolName)
                     .font(.system(size: 11, weight: .medium))
+                    .editorialSymbolReplace(reduceMotion: reduceMotion)
                     .foregroundStyle(isMuted ? palette.textMuted : palette.textSecondary)
                     .frame(width: 22, height: 22)
                     .contentShape(Rectangle())
@@ -411,24 +512,21 @@ public struct EditorialGlobalPlayerBar: View {
         } label: {
             Image(systemName: volumeSymbolName)
                 .font(.system(size: 12, weight: .medium))
+                .editorialSymbolReplace(reduceMotion: reduceMotion)
                 .foregroundStyle(
                     isVolumePopoverPresented
                         ? palette.controlOnFill
                         : (isMuted ? palette.textMuted : palette.textPrimary)
                 )
                 .frame(width: 30, height: 30)
-                .background(
-                    isVolumePopoverPresented
-                        ? palette.controlFill
-                        : Color.clear
-                )
+                .background(isVolumePopoverPresented ? palette.controlFill : Color.clear)
                 .overlay {
                     Rectangle()
                         .strokeBorder(palette.borderPrimary, lineWidth: EditorialVinylSpacing.borderSecondary)
                 }
                 .contentShape(Rectangle())
         }
-        .buttonStyle(EditorialTactileButtonStyle(pressedScale: 0.96))
+        .buttonStyle(EditorialTactileButtonStyle())
         .hushPointerCursor()
         .help(volumeHelpText)
         .accessibilityLabel(l10n.volumeLabel)
@@ -453,6 +551,7 @@ public struct EditorialGlobalPlayerBar: View {
                 Button(action: toggleMute) {
                     Image(systemName: volumeSymbolName)
                         .font(.system(size: 12, weight: .medium))
+                        .editorialSymbolReplace(reduceMotion: reduceMotion)
                         .foregroundStyle(isMuted ? palette.textMuted : palette.textPrimary)
                         .frame(width: 28, height: 28)
                         .overlay {
@@ -461,7 +560,7 @@ public struct EditorialGlobalPlayerBar: View {
                         }
                         .contentShape(Rectangle())
                 }
-                .buttonStyle(EditorialTactileButtonStyle(pressedScale: 0.96))
+                .buttonStyle(EditorialTactileButtonStyle())
                 .hushPointerCursor()
                 .help(isMuted ? l10n.unmuteLabel : l10n.muteLabel)
                 .accessibilityLabel(isMuted ? l10n.unmuteLabel : l10n.muteLabel)
@@ -472,105 +571,66 @@ public struct EditorialGlobalPlayerBar: View {
     }
 }
 
-// MARK: - Bar Subviews
+// MARK: - Isolated 4Hz Timecode Readout
 
-@MainActor
-private struct EditorialBarTransportButton: View {
-    let label: String
-    let systemImage: String
-    let isPrimary: Bool
-    let isDisabled: Bool
-    var showsLabel: Bool = true
-    let action: () -> Void
-
-    @Environment(\.editorialPalette) private var palette
-    @State private var isHovered: Bool = false
-
-    private var background: Color {
-        if isPrimary && !isDisabled {
-            return isHovered ? palette.controlFillHover : palette.controlFill
-        }
-        return (isHovered && !isDisabled) ? palette.surfaceDim : palette.surfaceElevated
-    }
-
-    private var foreground: Color {
-        (isPrimary && !isDisabled) ? palette.controlOnFill : palette.textPrimary
-    }
-
-    var body: some View {
-        Button(action: action) {
-            HStack(spacing: showsLabel ? 6 : 0) {
-                Image(systemName: systemImage)
-                    .font(.system(size: 11, weight: .medium))
-                if showsLabel {
-                    Text(label)
-                        .editorialLabelSM()
-                        .lineLimit(1)
-                        .fixedSize(horizontal: true, vertical: false)
-                }
-            }
-            .foregroundStyle(foreground)
-            .padding(.horizontal, showsLabel ? (isPrimary ? 14 : 10) : 0)
-            .frame(minWidth: showsLabel ? nil : 32, minHeight: 32)
-            .frame(height: 32)
-            .background(background)
-            .overlay {
-                Rectangle()
-                    .strokeBorder(palette.borderPrimary, lineWidth: EditorialVinylSpacing.borderSecondary)
-            }
-            .contentShape(Rectangle())
-        }
-        .buttonStyle(EditorialTactileButtonStyle(pressedScale: 0.97))
-        .disabled(isDisabled)
-        .opacity(isDisabled ? 0.36 : 1.0)
-        .hushPointerCursor(!isDisabled)
-        .onHover { hovering in
-            withAnimation(EditorialVinylMotion.stateChange) {
-                isHovered = hovering
-            }
-        }
-        .help(label)
-        .accessibilityLabel(label)
-    }
-}
-
-/// Isolated 4Hz timecode readout for the global bar so parent views never redraw continuously.
+/// Leaf `TimelineView` reading `playerStore` directly so timer ticks and scrubbing never
+/// invalidate the parent bar. Disables `.numericText` animation while `isScrubbing == true`.
 @MainActor
 private struct EditorialBarTimecodeView: View {
-    let anchor: PlaybackAnchor?
-    let duration: TimeInterval
-    let isPlaying: Bool
-    let isScrubbing: Bool
-    let scrubPreviewTime: TimeInterval
-    let hasTrack: Bool
+    let playerStore: PlayerStore
 
     @Environment(\.editorialPalette) private var palette
 
     var body: some View {
+        let track = playerStore.currentTrack
+        let hasTrack = track != nil
+        let duration = playerStore.duration > 0 ? playerStore.duration : (track?.duration ?? 0)
+        let isPlaying = playerStore.isPlaying
+        let isScrubbing = playerStore.isScrubbing
+        let scrubPreviewTime = playerStore.scrubPreviewTime
+        let anchor = playerStore.playbackAnchor
+
         TimelineView(.animation(minimumInterval: 0.25, paused: !hasTrack || !isPlaying || isScrubbing || duration <= 0)) { _ in
-            let elapsed = resolvedTime()
-            let elapsedText = EditorialVinylFormatting.formatEditorialDuration(elapsed)
-            let totalText = EditorialVinylFormatting.formatEditorialDuration(duration)
+            let elapsed = resolvedTime(
+                hasTrack: hasTrack,
+                duration: duration,
+                isPlaying: isPlaying,
+                isScrubbing: isScrubbing,
+                scrubPreviewTime: scrubPreviewTime,
+                anchor: anchor
+            )
+            let elapsedText = hasTrack ? EditorialVinylFormatting.formatEditorialDuration(elapsed) : "--:--"
+            let totalText = hasTrack ? EditorialVinylFormatting.formatEditorialDuration(duration) : "--:--"
 
             HStack(spacing: 4) {
-                Text(hasTrack ? elapsedText : "--:--")
+                Text(elapsedText)
                     .editorialLabelSM()
                     .foregroundStyle(palette.textPrimary)
                     .monospacedDigit()
+                    .editorialNumericTransition(value: elapsedText, isActive: hasTrack && !isScrubbing)
                 Text("/")
                     .editorialLabelSM()
                     .foregroundStyle(palette.textMuted)
-                Text(hasTrack ? totalText : "--:--")
+                Text(totalText)
                     .editorialLabelSM()
                     .foregroundStyle(palette.textMuted)
                     .monospacedDigit()
             }
             .lineLimit(1)
             .fixedSize(horizontal: true, vertical: false)
+            .accessibilityElement(children: .ignore)
+            .accessibilityLabel("\(elapsedText) / \(totalText)")
         }
     }
 
-    private func resolvedTime() -> TimeInterval {
+    private func resolvedTime(
+        hasTrack: Bool,
+        duration: TimeInterval,
+        isPlaying: Bool,
+        isScrubbing: Bool,
+        scrubPreviewTime: TimeInterval,
+        anchor: PlaybackAnchor?
+    ) -> TimeInterval {
         guard hasTrack, duration > 0 else { return 0 }
         if isScrubbing {
             return min(max(scrubPreviewTime, 0), duration)
@@ -583,6 +643,8 @@ private struct EditorialBarTimecodeView: View {
         return min(max(anchor.trackTime, 0), duration)
     }
 }
+
+// MARK: - Editorial Volume Slider
 
 @MainActor
 private struct EditorialVolumeSlider: View {
@@ -607,7 +669,6 @@ private struct EditorialVolumeSlider: View {
     var body: some View {
         let isActive = isHovered || isDragging
         let trackThickness: CGFloat = isActive ? 4 : 2
-        let stateAnim = EditorialVinylMotion.animation(EditorialVinylMotion.stateChange, reduceMotion: reduceMotion)
 
         GeometryReader { geometry in
             let size = geometry.size
@@ -662,7 +723,7 @@ private struct EditorialVolumeSlider: View {
             .contentShape(Rectangle())
             .hushPointerCursor()
             .onHover { hovering in
-                withAnimation(stateAnim) {
+                withAnimation(EditorialVinylMotion.hoverAnimation(isHovered: hovering, reduceMotion: reduceMotion)) {
                     isHovered = hovering
                 }
             }
@@ -677,7 +738,6 @@ private struct EditorialVolumeSlider: View {
                         onChange(resolvedValue(for: drag.location, in: size))
                     }
             )
-            .animation(stateAnim, value: isActive)
         }
         .accessibilityAdjustableAction { direction in
             let step: Float = 0.05

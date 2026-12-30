@@ -73,34 +73,12 @@ public struct EditorialVinylShellView: View {
         return libraryStore.sortedAlbums.first
     }
 
-    private var activeTrackPositionLabel: String {
-        guard let track = playerStore.currentTrack else { return "--" }
-        let album = libraryStore.album(forID: track.albumID)
-        let total = album?.trackCount ?? 0
-        let index: Int
-        if let num = track.trackNumber, num > 0 {
-            index = num
-        } else if let album,
-                  let idx = album.tracks.firstIndex(where: { $0.id == track.id })
-        {
-            index = idx + 1
-        } else {
-            index = 1
-        }
-        let paddedIdx = EditorialVinylFormatting.zeroPaddedIndex(index)
-        if total > 0 {
-            return "\(paddedIdx) / \(EditorialVinylFormatting.zeroPaddedIndex(total))"
-        }
-        return paddedIdx
-    }
-
     private var obiCenterContent: EditorialObiCenterContent {
         switch activeScreen {
         case .sleeve:
             let tracks = currentAlbum?.tracks ?? []
             return .sleeveTrackIndex(
                 tracks: tracks,
-                activeTrackID: playerStore.currentTrack?.id,
                 onSelectTrack: { track in
                     if let album = currentAlbum {
                         playerStore.playAlbum(album, startingAt: track)
@@ -109,34 +87,19 @@ public struct EditorialVinylShellView: View {
             )
 
         case .archive:
-            return .trackPositionSummary(
-                trackPositionLabel: activeTrackPositionLabel,
-                screenSubtitle: l10n.subtitleActiveTrack
-            )
+            return .trackPositionSummary(screenSubtitle: l10n.subtitleActiveTrack)
 
         case .focus:
-            return .trackPositionSummary(
-                trackPositionLabel: activeTrackPositionLabel,
-                screenSubtitle: l10n.subtitleActiveTrack
-            )
+            return .trackPositionSummary(screenSubtitle: l10n.subtitleActiveTrack)
 
         case .lyrics:
-            return .trackPositionSummary(
-                trackPositionLabel: activeTrackPositionLabel,
-                screenSubtitle: l10n.subtitleInsertSheet
-            )
+            return .trackPositionSummary(screenSubtitle: l10n.subtitleInsertSheet)
 
         case .queue:
-            return .trackPositionSummary(
-                trackPositionLabel: activeTrackPositionLabel,
-                screenSubtitle: l10n.subtitlePlayLedger
-            )
+            return .trackPositionSummary(screenSubtitle: l10n.subtitlePlayLedger)
 
         case .soulseek:
-            return .trackPositionSummary(
-                trackPositionLabel: activeTrackPositionLabel,
-                screenSubtitle: l10n.subtitleSoulseek
-            )
+            return .trackPositionSummary(screenSubtitle: l10n.subtitleSoulseek)
         }
     }
 
@@ -146,27 +109,11 @@ public struct EditorialVinylShellView: View {
 
             HStack(spacing: 0) {
                 EditorialObiStripView(
-                    isPlaying: playerStore.isPlaying,
-                    hasCurrentTrack: playerStore.currentTrack != nil,
                     activeScreen: activeScreen,
-                    dacRateLabel: EditorialVinylFormatting.obiDACLabel(
-                        diagnostics: playerStore.audioDiagnostics,
-                        track: playerStore.currentTrack
-                    ),
-                    signalSpecLabel: EditorialVinylFormatting.signalSpec(
-                        diagnostics: playerStore.audioDiagnostics,
-                        track: playerStore.currentTrack
-                    ),
                     centerContent: obiCenterContent,
                     topClearance: topClearance,
                     playerStore: playerStore,
-                    onTogglePlayPause: {
-                        if playerStore.currentTrack != nil {
-                            playerStore.togglePlayPause()
-                        } else if let firstAlbum = currentAlbum {
-                            playerStore.playAlbum(firstAlbum, shuffled: false)
-                        }
-                    },
+                    libraryStore: libraryStore,
                     onSelectScreen: { screen in
                         navigate(to: screen)
                     },
@@ -181,15 +128,11 @@ public struct EditorialVinylShellView: View {
 
                     screenViewport
                         .frame(maxWidth: .infinity, maxHeight: .infinity)
-                        .transition(EditorialVinylMotion.sheetTransition(reduceMotion: reduceMotion))
                         .id(activeScreen)
 
-                    if playerStore.audioNotice != nil || playerStore.skippedFileBanner != nil {
-                        editorialNoticeOverlay
-                            .padding(.horizontal, EditorialVinylSpacing.pageMargin)
-                            .padding(.bottom, EditorialVinylSpacing.gutterMD)
-                            .transition(.opacity)
-                    }
+                    EditorialNoticeOverlayHost(playerStore: playerStore)
+                        .padding(.horizontal, EditorialVinylSpacing.pageMargin)
+                        .padding(.bottom, EditorialVinylSpacing.gutterMD)
                 }
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
                 .clipped()
@@ -197,7 +140,7 @@ public struct EditorialVinylShellView: View {
             .frame(maxWidth: .infinity, maxHeight: .infinity)
             .clipped()
 
-            // Persistent full-width bottom global player bar across Archive, Album, Lyrics, and Queue
+            // Persistent full-width bottom global player bar across Archive, Album, Lyrics, and Queue (hard cut 0ms)
             if showsGlobalPlayerBar {
                 EditorialGlobalPlayerBar(
                     playerStore: playerStore,
@@ -217,11 +160,6 @@ public struct EditorialVinylShellView: View {
                     }
                 )
                 .zIndex(10)
-                .transition(
-                    reduceMotion
-                        ? .opacity
-                        : .move(edge: .bottom).combined(with: .opacity)
-                )
             }
         }
         .environment(\.editorialPalette, palette)
@@ -464,74 +402,6 @@ public struct EditorialVinylShellView: View {
         }
     }
 
-    // MARK: - Archival Notice Overlay
-
-    private var editorialNoticeOverlay: some View {
-        VStack(spacing: EditorialVinylSpacing.gutterSM) {
-            if let notice = playerStore.audioNotice {
-                HStack(spacing: EditorialVinylSpacing.gutterMD) {
-                    Rectangle()
-                        .fill(palette.vermilion)
-                        .frame(width: 8, height: 8)
-                    Text(notice.message.uppercased())
-                        .editorialLabelSM()
-                        .foregroundStyle(palette.textPrimary)
-                        .lineLimit(1)
-                        .truncationMode(.tail)
-                    Spacer(minLength: EditorialVinylSpacing.gutterSM)
-                    Button(l10n.actionDismiss) {
-                        playerStore.dismissAudioNotice()
-                    }
-                    .buttonStyle(EditorialTactileButtonStyle())
-                    .editorialLabelSM()
-                    .foregroundStyle(palette.textMuted)
-                }
-                .padding(.horizontal, EditorialVinylSpacing.gutterMD)
-                .padding(.vertical, EditorialVinylSpacing.gutterSM)
-                .background(palette.surfaceElevated)
-                .overlay {
-                    Rectangle()
-                        .strokeBorder(palette.borderPrimary, lineWidth: EditorialVinylSpacing.borderSecondary)
-                }
-                .frame(maxWidth: 640)
-            }
-
-            if let skipped = playerStore.skippedFileBanner {
-                HStack(spacing: EditorialVinylSpacing.gutterMD) {
-                    Rectangle()
-                        .fill(palette.vermilion)
-                        .frame(width: 8, height: 8)
-                    Text("\(l10n.settingsSkippedPrefix) \(skipped.fileName.uppercased())")
-                        .editorialLabelSM()
-                        .foregroundStyle(palette.textPrimary)
-                        .lineLimit(1)
-                        .truncationMode(.middle)
-                    Spacer(minLength: EditorialVinylSpacing.gutterSM)
-                    Button(l10n.actionReveal) {
-                        playerStore.revealSkippedFileInFinder()
-                    }
-                    .buttonStyle(EditorialTactileButtonStyle())
-                    .editorialLabelSM()
-                    .foregroundStyle(palette.textPrimary)
-                    Button(l10n.actionDismiss) {
-                        playerStore.dismissSkippedBanner()
-                    }
-                    .buttonStyle(EditorialTactileButtonStyle())
-                    .editorialLabelSM()
-                    .foregroundStyle(palette.textMuted)
-                }
-                .padding(.horizontal, EditorialVinylSpacing.gutterMD)
-                .padding(.vertical, EditorialVinylSpacing.gutterSM)
-                .background(palette.surfaceElevated)
-                .overlay {
-                    Rectangle()
-                        .strokeBorder(palette.borderPrimary, lineWidth: EditorialVinylSpacing.borderSecondary)
-                }
-                .frame(maxWidth: 640)
-            }
-        }
-    }
-
     // MARK: - Navigation Helpers
 
     private func syncInitialScreenFromNavigation() {
@@ -551,7 +421,10 @@ public struct EditorialVinylShellView: View {
         if target == .lyrics, let track = playerStore.currentTrack {
             lyricsStore.loadLyricsIfNeeded(for: track)
         }
-        withAnimation(EditorialVinylMotion.animation(EditorialVinylMotion.surfaceEnter, reduceMotion: reduceMotion)) {
+        // Hard cut (0 ms) per MOTION.md — sidebar navigation never slides/fades.
+        var transaction = Transaction(animation: nil)
+        transaction.disablesAnimations = true
+        withTransaction(transaction) {
             activeScreen = target
         }
     }
@@ -576,6 +449,89 @@ public struct EditorialVinylShellView: View {
             navigate(to: .archive)
         case .archive:
             break
+        }
+    }
+}
+
+/// Isolated leaf overlay so audio/skipped-file banner updates never invalidate `EditorialVinylShellView.body`.
+@MainActor
+private struct EditorialNoticeOverlayHost: View {
+    let playerStore: PlayerStore
+
+    @Environment(\.editorialPalette) private var palette
+    @Environment(\.l10n) private var l10n
+
+    var body: some View {
+        let notice = playerStore.audioNotice
+        let skipped = playerStore.skippedFileBanner
+
+        if notice != nil || skipped != nil {
+            VStack(spacing: EditorialVinylSpacing.gutterSM) {
+                if let notice {
+                    HStack(spacing: EditorialVinylSpacing.gutterMD) {
+                        Rectangle()
+                            .fill(palette.vermilion)
+                            .frame(width: 8, height: 8)
+                        Text(notice.message.uppercased())
+                            .editorialLabelSM()
+                            .foregroundStyle(palette.textPrimary)
+                            .lineLimit(1)
+                            .truncationMode(.tail)
+                        Spacer(minLength: EditorialVinylSpacing.gutterSM)
+                        Button(l10n.actionDismiss) {
+                            playerStore.dismissAudioNotice()
+                        }
+                        .buttonStyle(EditorialTactileButtonStyle())
+                        .editorialLabelSM()
+                        .foregroundStyle(palette.textMuted)
+                        .accessibilityLabel(l10n.actionDismiss)
+                    }
+                    .padding(.horizontal, EditorialVinylSpacing.gutterMD)
+                    .padding(.vertical, EditorialVinylSpacing.gutterSM)
+                    .background(palette.surfaceElevated)
+                    .overlay {
+                        Rectangle()
+                            .strokeBorder(palette.borderPrimary, lineWidth: EditorialVinylSpacing.borderSecondary)
+                    }
+                    .frame(maxWidth: 640)
+                }
+
+                if let skipped {
+                    HStack(spacing: EditorialVinylSpacing.gutterMD) {
+                        Rectangle()
+                            .fill(palette.vermilion)
+                            .frame(width: 8, height: 8)
+                        Text("\(l10n.settingsSkippedPrefix) \(skipped.fileName.uppercased())")
+                            .editorialLabelSM()
+                            .foregroundStyle(palette.textPrimary)
+                            .lineLimit(1)
+                            .truncationMode(.middle)
+                        Spacer(minLength: EditorialVinylSpacing.gutterSM)
+                        Button(l10n.actionReveal) {
+                            playerStore.revealSkippedFileInFinder()
+                        }
+                        .buttonStyle(EditorialTactileButtonStyle())
+                        .editorialLabelSM()
+                        .foregroundStyle(palette.textPrimary)
+                        .accessibilityLabel(l10n.actionReveal)
+                        Button(l10n.actionDismiss) {
+                            playerStore.dismissSkippedBanner()
+                        }
+                        .buttonStyle(EditorialTactileButtonStyle())
+                        .editorialLabelSM()
+                        .foregroundStyle(palette.textMuted)
+                        .accessibilityLabel(l10n.actionDismiss)
+                    }
+                    .padding(.horizontal, EditorialVinylSpacing.gutterMD)
+                    .padding(.vertical, EditorialVinylSpacing.gutterSM)
+                    .background(palette.surfaceElevated)
+                    .overlay {
+                        Rectangle()
+                            .strokeBorder(palette.borderPrimary, lineWidth: EditorialVinylSpacing.borderSecondary)
+                    }
+                    .frame(maxWidth: 640)
+                }
+            }
         }
     }
 }

@@ -4,70 +4,52 @@ import SwiftUI
 public enum EditorialObiCenterContent {
     case sleeveTrackIndex(
         tracks: [Track],
-        activeTrackID: String?,
         onSelectTrack: (Track) -> Void
     )
     case trackPositionSummary(
-        trackPositionLabel: String,
         screenSubtitle: String
     )
 }
 
 /// Swiss Editorial + Matte Black Vinyl Obi-Strip navigation rail anchored to the left window edge.
-/// Strictly clean horizontal English navigation labels (`ARCHIVE`, `ALBUM`, `NOW PLAYING`, `LYRICS`, `QUEUE`),
-/// uniform-weight SF Symbols, zero kanji clutter, and a single authoritative `STYLE` control.
+/// Conforms to `MOTION.md`:
+/// - Top block is an unambiguous read-only playback status indicator (`ИГРАЕТ` / `НА ПАУЗЕ` / `ОЖИДАНИЕ`).
+/// - Active navigation marker slides with `matchedGeometryEffect` (`0.16s`, zero bounce).
+/// - All `playerStore` reads live in isolated leaf subviews so playback updates never redraw the rail.
 @MainActor
 public struct EditorialObiStripView: View {
-    public let isPlaying: Bool
-    public let hasCurrentTrack: Bool
     public let activeScreen: EditorialVinylScreen
-    public let dacRateLabel: String
-    public let signalSpecLabel: String
     public let centerContent: EditorialObiCenterContent
     public let topClearance: CGFloat
     public let playerStore: PlayerStore
-    public let onTogglePlayPause: () -> Void
+    public let libraryStore: LibraryStore
     public let onSelectScreen: (EditorialVinylScreen) -> Void
     public let onOpenSettings: () -> Void
 
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.editorialPalette) private var palette
     @Environment(\.l10n) private var l10n
+    @Namespace private var navIndicatorNamespace
+
     @State private var hoveredScreen: EditorialVinylScreen?
-    @State private var hoveredTrackID: String?
-    @State private var isDACHovered: Bool = false
-    @State private var isAudioPathPopoverPresented: Bool = false
     @State private var isStyleHovered: Bool = false
-    @State private var isStatusHovered: Bool = false
 
     public init(
-        isPlaying: Bool,
-        hasCurrentTrack: Bool,
         activeScreen: EditorialVinylScreen,
-        dacRateLabel: String,
-        signalSpecLabel: String = "PCM · STANDBY",
         centerContent: EditorialObiCenterContent,
         topClearance: CGFloat = 44,
         playerStore: PlayerStore,
-        onTogglePlayPause: @escaping () -> Void,
+        libraryStore: LibraryStore,
         onSelectScreen: @escaping (EditorialVinylScreen) -> Void,
         onOpenSettings: @escaping () -> Void
     ) {
-        self.isPlaying = isPlaying
-        self.hasCurrentTrack = hasCurrentTrack
         self.activeScreen = activeScreen
-        self.dacRateLabel = dacRateLabel
-        self.signalSpecLabel = signalSpecLabel
         self.centerContent = centerContent
         self.topClearance = topClearance
         self.playerStore = playerStore
-        self.onTogglePlayPause = onTogglePlayPause
+        self.libraryStore = libraryStore
         self.onSelectScreen = onSelectScreen
         self.onOpenSettings = onOpenSettings
-    }
-
-    private var statusText: String {
-        guard hasCurrentTrack else { return l10n.statusStandby }
-        return isPlaying ? l10n.statusPlaying : l10n.statusPaused
     }
 
     public var body: some View {
@@ -77,7 +59,7 @@ public struct EditorialObiStripView: View {
                     .frame(height: topClearance)
             }
 
-            topPlaybackStatusSection
+            EditorialObiStatusIndicator(playerStore: playerStore)
                 .padding(.horizontal, EditorialVinylSpacing.gutterMD)
                 .padding(.top, EditorialVinylSpacing.gutterMD)
                 .padding(.bottom, EditorialVinylSpacing.gutterMD)
@@ -97,9 +79,13 @@ public struct EditorialObiStripView: View {
 
             obiHairline
 
-            bottomDACAndStyleSection
-                .padding(.horizontal, EditorialVinylSpacing.gutterMD)
-                .padding(.vertical, EditorialVinylSpacing.gutterMD)
+            VStack(alignment: .leading, spacing: EditorialVinylSpacing.gutterSM) {
+                EditorialObiDACButton(playerStore: playerStore)
+
+                settingsButton
+            }
+            .padding(.horizontal, EditorialVinylSpacing.gutterMD)
+            .padding(.vertical, EditorialVinylSpacing.gutterMD)
         }
         .frame(width: EditorialVinylSpacing.obiWidth)
         .frame(maxHeight: .infinity)
@@ -109,47 +95,6 @@ public struct EditorialObiStripView: View {
                 .fill(palette.obiBorder)
                 .frame(width: EditorialVinylSpacing.borderPrimary)
         }
-    }
-
-    // MARK: - Top Playback Status
-
-    private var topPlaybackStatusSection: some View {
-        Button(action: onTogglePlayPause) {
-            HStack(spacing: EditorialVinylSpacing.gutterSM) {
-                EditorialVermilionMarker(
-                    isPlaying: hasCurrentTrack && isPlaying,
-                    size: 10
-                )
-
-                Text(statusText)
-                    .editorialLabelSM()
-                    .foregroundStyle(palette.obiTextPrimary)
-                    .lineLimit(1)
-
-                Spacer(minLength: 0)
-            }
-            .padding(.vertical, 6)
-            .padding(.horizontal, EditorialVinylSpacing.gutterSM)
-            .background(isStatusHovered ? palette.obiSurfaceHighlight.opacity(0.6) : Color.clear)
-            .overlay {
-                Rectangle()
-                    .strokeBorder(palette.obiHairline, lineWidth: EditorialVinylSpacing.borderSecondary)
-            }
-            .contentShape(Rectangle())
-        }
-        .buttonStyle(EditorialTactileButtonStyle(pressedScale: 0.97))
-        .hushPointerCursor()
-        .onHover { hovering in
-            withAnimation(EditorialVinylMotion.stateChange) {
-                isStatusHovered = hovering
-            }
-        }
-        .accessibilityLabel(hasCurrentTrack ? (isPlaying ? "Pause playback" : "Resume playback") : "Playback standby")
-        .help(
-            hasCurrentTrack
-                ? (isPlaying ? (l10n.language == .ru ? "Пауза (Пробел)" : "Pause (Space)") : (l10n.language == .ru ? "Воспроизвести (Пробел)" : "Play (Space)"))
-                : (l10n.language == .ru ? "Воспроизвести" : "Play")
-        )
     }
 
     // MARK: - Readable Navigation Rail
@@ -186,6 +131,10 @@ public struct EditorialObiStripView: View {
 
             obiNavigationRow(for: .soulseek, shortcut: EditorialVinylScreen.soulseek.shortcutLabel)
         }
+        .animation(
+            EditorialVinylMotion.animation(EditorialVinylMotion.segmentIndicator, reduceMotion: reduceMotion),
+            value: activeScreen
+        )
     }
 
     private func obiNavigationRow(for screen: EditorialVinylScreen, shortcut: String?) -> some View {
@@ -232,6 +181,7 @@ public struct EditorialObiStripView: View {
                     Rectangle()
                         .fill(palette.vermilion)
                         .frame(width: 3)
+                        .matchedGeometryEffect(id: "obi.active.marker", in: navIndicatorNamespace)
                 }
             }
             .overlay {
@@ -242,15 +192,15 @@ public struct EditorialObiStripView: View {
             }
             .contentShape(Rectangle())
         }
-        .buttonStyle(EditorialTactileButtonStyle(pressedScale: 0.97))
+        .buttonStyle(EditorialTactileButtonStyle())
         .hushPointerCursor()
         .onHover { hovering in
-            withAnimation(EditorialVinylMotion.stateChange) {
+            withAnimation(EditorialVinylMotion.hoverAnimation(isHovered: hovering, reduceMotion: reduceMotion)) {
                 hoveredScreen = hovering ? screen : (hoveredScreen == screen ? nil : hoveredScreen)
             }
         }
         .help(screen.displayTitle)
-        .accessibilityLabel(screen.displayTitle)
+        .accessibilityLabel(screen.navigationLabel(l10n: l10n))
         .accessibilityAddTraits(isSelected ? .isSelected : [])
     }
 
@@ -259,214 +209,63 @@ public struct EditorialObiStripView: View {
     @ViewBuilder
     private var centerContentSlot: some View {
         switch centerContent {
-        case .sleeveTrackIndex(let tracks, let activeTrackID, let onSelectTrack):
-            VStack(alignment: .leading, spacing: EditorialVinylSpacing.gutterSM) {
-                Text(l10n.sidebarTrackIndex)
+        case .sleeveTrackIndex(let tracks, let onSelectTrack):
+            EditorialObiSleeveTrackIndex(
+                tracks: tracks,
+                playerStore: playerStore,
+                onSelectTrack: onSelectTrack
+            )
+
+        case .trackPositionSummary(let screenSubtitle):
+            EditorialObiTrackPositionSummary(
+                screenSubtitle: screenSubtitle,
+                playerStore: playerStore,
+                libraryStore: libraryStore
+            )
+        }
+    }
+
+    // MARK: - Settings Button
+
+    private var settingsButton: some View {
+        Button(action: onOpenSettings) {
+            HStack(spacing: 6) {
+                Image(systemName: "gearshape")
+                    .font(.system(size: 12, weight: .medium))
+                Text(l10n.navSettings)
                     .font(EditorialVinylFont.labelSM(size: 10))
-                    .tracking(1.1)
-                    .foregroundStyle(palette.obiTextMuted)
-
-                ScrollView(.vertical, showsIndicators: false) {
-                    LazyVGrid(
-                        columns: [
-                            GridItem(.flexible(), spacing: EditorialVinylSpacing.gutterXS),
-                            GridItem(.flexible(), spacing: EditorialVinylSpacing.gutterXS),
-                            GridItem(.flexible(), spacing: EditorialVinylSpacing.gutterXS)
-                        ],
-                        spacing: EditorialVinylSpacing.gutterXS
-                    ) {
-                        ForEach(Array(tracks.enumerated()), id: \.element.id) { index, track in
-                            let isSelected = track.id == activeTrackID
-                            let isHovered = hoveredTrackID == track.id
-                            let label = EditorialVinylFormatting.zeroPaddedIndex(index + 1)
-
-                            Button {
-                                onSelectTrack(track)
-                            } label: {
-                                Text(label)
-                                    .editorialLabelSM()
-                                    .foregroundStyle(
-                                        (isSelected || isHovered)
-                                            ? palette.obiTextPrimary
-                                            : palette.obiTextMuted
-                                    )
-                                    .frame(maxWidth: .infinity)
-                                    .frame(height: 28)
-                                    .background(
-                                        isSelected
-                                            ? palette.obiSurfaceHighlight
-                                            : (isHovered ? palette.obiSurfaceHighlight.opacity(0.55) : Color.clear)
-                                    )
-                                    .overlay(alignment: .leading) {
-                                        if isSelected {
-                                            Rectangle()
-                                                .fill(palette.vermilion)
-                                                .frame(width: 2)
-                                        }
-                                    }
-                                    .overlay {
-                                        Rectangle()
-                                            .strokeBorder(
-                                                isSelected
-                                                    ? palette.obiTextPrimary.opacity(0.6)
-                                                    : palette.obiHairline,
-                                                lineWidth: EditorialVinylSpacing.borderSecondary
-                                            )
-                                    }
-                                    .contentShape(Rectangle())
-                            }
-                            .buttonStyle(EditorialTactileButtonStyle(pressedScale: 0.96))
-                            .hushPointerCursor()
-                            .onHover { hovering in
-                                withAnimation(EditorialVinylMotion.stateChange) {
-                                    hoveredTrackID = hovering ? track.id : (hoveredTrackID == track.id ? nil : hoveredTrackID)
-                                }
-                            }
-                            .help("\(label). \(track.title)")
-                        }
-                    }
-                    .padding(.vertical, 2)
-                }
-            }
-
-        case .trackPositionSummary(let trackPositionLabel, let screenSubtitle):
-            VStack(alignment: .leading, spacing: EditorialVinylSpacing.gutterSM) {
-                Text(screenSubtitle.uppercased())
-                    .font(EditorialVinylFont.labelSM(size: 10))
-                    .tracking(1.1)
-                    .foregroundStyle(palette.obiTextMuted)
+                    .tracking(0.5)
                     .lineLimit(1)
-
-                Text(trackPositionLabel)
-                    .editorialLabelMD()
-                    .foregroundStyle(palette.obiTextPrimary)
-                    .monospacedDigit()
-                    .padding(.horizontal, EditorialVinylSpacing.gutterSM)
-                    .frame(height: 28)
-                    .background(palette.obiSurfaceHighlight)
-                    .overlay {
-                        Rectangle()
-                            .strokeBorder(palette.obiTextPrimary.opacity(0.45), lineWidth: EditorialVinylSpacing.borderSecondary)
-                    }
+                    .fixedSize(horizontal: true, vertical: false)
+                Spacer(minLength: 0)
+            }
+            .foregroundStyle(
+                isStyleHovered
+                    ? palette.obiTextPrimary
+                    : palette.obiTextMuted
+            )
+            .padding(.horizontal, 6)
+            .frame(height: 30)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .background(isStyleHovered ? palette.obiSurfaceHighlight : Color.clear)
+            .overlay {
+                Rectangle()
+                    .strokeBorder(
+                        isStyleHovered ? palette.obiTextPrimary.opacity(0.6) : palette.obiHairline,
+                        lineWidth: EditorialVinylSpacing.borderSecondary
+                    )
+            }
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(EditorialTactileButtonStyle())
+        .hushPointerCursor()
+        .onHover { hovering in
+            withAnimation(EditorialVinylMotion.hoverAnimation(isHovered: hovering, reduceMotion: reduceMotion)) {
+                isStyleHovered = hovering
             }
         }
-    }
-
-    // MARK: - Bottom DAC Readout & Single Style Control
-
-    private var compactRateLabel: String {
-        let trimmed = dacRateLabel.trimmingCharacters(in: .whitespacesAndNewlines)
-        if trimmed.uppercased().hasPrefix("DAC ") {
-            return String(trimmed.dropFirst(4))
-        }
-        return trimmed
-    }
-
-    private var compactSpecLabel: String {
-        let upper = signalSpecLabel.uppercased()
-        // Avoid duplicating sample rate when bit depth is absent (e.g. "48 KHZ / PCM" -> "PCM").
-        if let slashIndex = upper.firstIndex(of: "/") {
-            let rightPart = upper[upper.index(after: slashIndex)...].trimmingCharacters(in: .whitespaces)
-            if rightPart == "PCM" {
-                return "PCM"
-            }
-        }
-        return upper
-            .replacingOccurrences(of: " KHZ / ", with: " / ")
-    }
-
-    private var bottomDACAndStyleSection: some View {
-        VStack(alignment: .leading, spacing: EditorialVinylSpacing.gutterSM) {
-            Button {
-                isAudioPathPopoverPresented.toggle()
-            } label: {
-                VStack(alignment: .leading, spacing: EditorialVinylSpacing.gutterXS) {
-                    HStack(spacing: 5) {
-                        Image(systemName: "hifispeaker")
-                            .font(.system(size: 11, weight: .medium))
-                            .foregroundStyle(palette.obiTextMuted)
-                        Text(compactRateLabel.uppercased())
-                            .font(EditorialVinylFont.labelSM(size: 11))
-                            .tracking(0.3)
-                            .foregroundStyle(palette.obiTextPrimary)
-                            .lineLimit(1)
-                            .minimumScaleFactor(0.8)
-                    }
-
-                    Text(compactSpecLabel)
-                        .font(EditorialVinylFont.labelSM(size: 10))
-                        .tracking(0.2)
-                        .foregroundStyle(palette.obiTextMuted)
-                        .lineLimit(1)
-                        .minimumScaleFactor(0.75)
-                }
-                .padding(.vertical, EditorialVinylSpacing.gutterSM)
-                .padding(.horizontal, EditorialVinylSpacing.gutterSM)
-                .frame(maxWidth: .infinity, alignment: .leading)
-                .background(isDACHovered || isAudioPathPopoverPresented ? palette.obiSurfaceHighlight.opacity(0.65) : Color.clear)
-                .overlay {
-                    Rectangle()
-                        .strokeBorder(
-                            isAudioPathPopoverPresented ? palette.obiTextPrimary.opacity(0.6) : palette.obiHairline,
-                            lineWidth: EditorialVinylSpacing.borderSecondary
-                        )
-                }
-                .contentShape(Rectangle())
-            }
-            .buttonStyle(EditorialTactileButtonStyle(pressedScale: 0.97))
-            .hushPointerCursor()
-            .onHover { hovering in
-                withAnimation(EditorialVinylMotion.stateChange) {
-                    isDACHovered = hovering
-                }
-            }
-            .popover(isPresented: $isAudioPathPopoverPresented, arrowEdge: .trailing) {
-                EditorialAudioPathPopoverView(playerStore: playerStore)
-                    .environment(\.editorialPalette, palette)
-                    .environment(\.l10n, l10n)
-            }
-            .help("Audio Path & DAC Diagnostics")
-            .accessibilityLabel("Audio Path: \(dacRateLabel), \(signalSpecLabel)")
-
-            Button(action: onOpenSettings) {
-                HStack(spacing: 6) {
-                    Image(systemName: "gearshape")
-                        .font(.system(size: 12, weight: .medium))
-                    Text(l10n.navSettings)
-                        .font(EditorialVinylFont.labelSM(size: 10))
-                        .tracking(0.5)
-                        .lineLimit(1)
-                        .fixedSize(horizontal: true, vertical: false)
-                    Spacer(minLength: 0)
-                }
-                .foregroundStyle(
-                    isStyleHovered
-                        ? palette.obiTextPrimary
-                        : palette.obiTextMuted
-                )
-                .padding(.horizontal, 6)
-                .frame(height: 30)
-                .frame(maxWidth: .infinity, alignment: .leading)
-                .background(isStyleHovered ? palette.obiSurfaceHighlight : Color.clear)
-                .overlay {
-                    Rectangle()
-                        .strokeBorder(
-                            isStyleHovered ? palette.obiTextPrimary.opacity(0.6) : palette.obiHairline,
-                            lineWidth: EditorialVinylSpacing.borderSecondary
-                        )
-                }
-                .contentShape(Rectangle())
-            }
-            .buttonStyle(EditorialTactileButtonStyle(pressedScale: 0.97))
-            .hushPointerCursor()
-            .onHover { hovering in
-                withAnimation(EditorialVinylMotion.stateChange) {
-                    isStyleHovered = hovering
-                }
-            }
-            .help("\(l10n.navSettings) (⌘,)")
-            .accessibilityLabel(l10n.navSettings)
-        }
+        .help("\(l10n.navSettings) (⌘,)")
+        .accessibilityLabel(l10n.navSettings)
     }
 
     private var obiHairline: some View {
@@ -474,5 +273,283 @@ public struct EditorialObiStripView: View {
             .fill(palette.obiHairline)
             .frame(height: EditorialVinylSpacing.borderSecondary)
             .padding(.horizontal, EditorialVinylSpacing.gutterMD)
+    }
+}
+
+// MARK: - Isolated Leaf Subviews
+
+/// Read-only playback status indicator (separated from transport action buttons to eliminate
+/// the `■ ПАУЗА` vs `▶ ПУСК` contradiction).
+@MainActor
+private struct EditorialObiStatusIndicator: View {
+    let playerStore: PlayerStore
+
+    @Environment(\.editorialPalette) private var palette
+    @Environment(\.l10n) private var l10n
+
+    var body: some View {
+        let hasCurrentTrack = playerStore.currentTrack != nil
+        let isPlaying = hasCurrentTrack && playerStore.isPlaying
+        let statusText: String = {
+            guard hasCurrentTrack else { return l10n.statusStandby }
+            return isPlaying ? l10n.statusPlaying : l10n.statusPaused
+        }()
+
+        HStack(spacing: EditorialVinylSpacing.gutterSM) {
+            EditorialVermilionMarker(
+                isPlaying: isPlaying,
+                size: 8
+            )
+
+            Text(statusText)
+                .editorialLabelSM()
+                .foregroundStyle(isPlaying ? palette.obiTextPrimary : palette.obiTextMuted)
+                .lineLimit(1)
+
+            Spacer(minLength: 0)
+        }
+        .padding(.vertical, 6)
+        .padding(.horizontal, EditorialVinylSpacing.gutterSM)
+        .overlay {
+            Rectangle()
+                .strokeBorder(palette.obiHairline, lineWidth: EditorialVinylSpacing.borderSecondary)
+        }
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel(statusText)
+    }
+}
+
+@MainActor
+private struct EditorialObiTrackPositionSummary: View {
+    let screenSubtitle: String
+    let playerStore: PlayerStore
+    let libraryStore: LibraryStore
+
+    @Environment(\.editorialPalette) private var palette
+
+    private var trackPositionLabel: String {
+        guard let track = playerStore.currentTrack else { return "--" }
+        let album = libraryStore.album(forID: track.albumID)
+        let total = album?.trackCount ?? 0
+        let index: Int
+        if let num = track.trackNumber, num > 0 {
+            index = num
+        } else if let album,
+                  let idx = album.tracks.firstIndex(where: { $0.id == track.id })
+        {
+            index = idx + 1
+        } else {
+            index = 1
+        }
+        let paddedIdx = EditorialVinylFormatting.zeroPaddedIndex(index)
+        if total > 0 {
+            return "\(paddedIdx) / \(EditorialVinylFormatting.zeroPaddedIndex(total))"
+        }
+        return paddedIdx
+    }
+
+    var body: some View {
+        let label = trackPositionLabel
+
+        VStack(alignment: .leading, spacing: EditorialVinylSpacing.gutterSM) {
+            Text(screenSubtitle.uppercased())
+                .font(EditorialVinylFont.labelSM(size: 10))
+                .tracking(1.1)
+                .foregroundStyle(palette.obiTextMuted)
+                .lineLimit(1)
+
+            Text(label)
+                .editorialLabelMD()
+                .foregroundStyle(palette.obiTextPrimary)
+                .monospacedDigit()
+                .editorialNumericTransition(value: label)
+                .padding(.horizontal, EditorialVinylSpacing.gutterSM)
+                .frame(height: 28)
+                .background(palette.obiSurfaceHighlight)
+                .overlay {
+                    Rectangle()
+                        .strokeBorder(palette.obiTextPrimary.opacity(0.45), lineWidth: EditorialVinylSpacing.borderSecondary)
+                }
+                .accessibilityLabel("\(screenSubtitle): \(label)")
+        }
+    }
+}
+
+@MainActor
+private struct EditorialObiSleeveTrackIndex: View {
+    let tracks: [Track]
+    let playerStore: PlayerStore
+    let onSelectTrack: (Track) -> Void
+
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.editorialPalette) private var palette
+    @Environment(\.l10n) private var l10n
+    @State private var hoveredTrackID: String?
+
+    var body: some View {
+        let activeTrackID = playerStore.currentTrack?.id
+
+        VStack(alignment: .leading, spacing: EditorialVinylSpacing.gutterSM) {
+            Text(l10n.sidebarTrackIndex)
+                .font(EditorialVinylFont.labelSM(size: 10))
+                .tracking(1.1)
+                .foregroundStyle(palette.obiTextMuted)
+
+            ScrollView(.vertical, showsIndicators: false) {
+                LazyVGrid(
+                    columns: [
+                        GridItem(.flexible(), spacing: EditorialVinylSpacing.gutterXS),
+                        GridItem(.flexible(), spacing: EditorialVinylSpacing.gutterXS),
+                        GridItem(.flexible(), spacing: EditorialVinylSpacing.gutterXS)
+                    ],
+                    spacing: EditorialVinylSpacing.gutterXS
+                ) {
+                    ForEach(Array(tracks.enumerated()), id: \.element.id) { index, track in
+                        let isSelected = track.id == activeTrackID
+                        let isHovered = hoveredTrackID == track.id
+                        let label = EditorialVinylFormatting.zeroPaddedIndex(index + 1)
+
+                        Button {
+                            onSelectTrack(track)
+                        } label: {
+                            Text(label)
+                                .editorialLabelSM()
+                                .foregroundStyle(
+                                    (isSelected || isHovered)
+                                        ? palette.obiTextPrimary
+                                        : palette.obiTextMuted
+                                )
+                                .monospacedDigit()
+                                .frame(maxWidth: .infinity)
+                                .frame(height: 28)
+                                .background(
+                                    isSelected
+                                        ? palette.obiSurfaceHighlight
+                                        : (isHovered ? palette.obiSurfaceHighlight.opacity(0.55) : Color.clear)
+                                )
+                                .overlay(alignment: .leading) {
+                                    if isSelected {
+                                        Rectangle()
+                                            .fill(palette.vermilion)
+                                            .frame(width: 2)
+                                    }
+                                }
+                                .overlay {
+                                    Rectangle()
+                                        .strokeBorder(
+                                            isSelected
+                                                ? palette.obiTextPrimary.opacity(0.6)
+                                                : palette.obiHairline,
+                                            lineWidth: EditorialVinylSpacing.borderSecondary
+                                        )
+                                }
+                                .contentShape(Rectangle())
+                        }
+                        .buttonStyle(EditorialTactileButtonStyle())
+                        .hushPointerCursor()
+                        .onHover { hovering in
+                            withAnimation(EditorialVinylMotion.hoverAnimation(isHovered: hovering, reduceMotion: reduceMotion)) {
+                                hoveredTrackID = hovering ? track.id : (hoveredTrackID == track.id ? nil : hoveredTrackID)
+                            }
+                        }
+                        .help("\(label). \(track.title)")
+                        .accessibilityLabel("\(label). \(track.title)")
+                    }
+                }
+                .padding(.vertical, 2)
+            }
+        }
+    }
+}
+
+@MainActor
+private struct EditorialObiDACButton: View {
+    let playerStore: PlayerStore
+
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.editorialPalette) private var palette
+    @Environment(\.l10n) private var l10n
+    @State private var isDACHovered: Bool = false
+    @State private var isAudioPathPopoverPresented: Bool = false
+
+    var body: some View {
+        let dacRateLabel = EditorialVinylFormatting.obiDACLabel(
+            diagnostics: playerStore.audioDiagnostics,
+            track: playerStore.currentTrack
+        )
+        let signalSpecLabel = EditorialVinylFormatting.signalSpec(
+            diagnostics: playerStore.audioDiagnostics,
+            track: playerStore.currentTrack
+        )
+        let compactRateLabel: String = {
+            let trimmed = dacRateLabel.trimmingCharacters(in: .whitespacesAndNewlines)
+            if trimmed.uppercased().hasPrefix("DAC ") {
+                return String(trimmed.dropFirst(4))
+            }
+            return trimmed
+        }()
+        let compactSpecLabel: String = {
+            let upper = signalSpecLabel.uppercased()
+            if let slashIndex = upper.firstIndex(of: "/") {
+                let rightPart = upper[upper.index(after: slashIndex)...].trimmingCharacters(in: .whitespaces)
+                if rightPart == "PCM" {
+                    return "PCM"
+                }
+            }
+            return upper.replacingOccurrences(of: " KHZ / ", with: " / ")
+        }()
+
+        Button {
+            isAudioPathPopoverPresented.toggle()
+        } label: {
+            VStack(alignment: .leading, spacing: EditorialVinylSpacing.gutterXS) {
+                HStack(spacing: 5) {
+                    Image(systemName: "hifispeaker")
+                        .font(.system(size: 11, weight: .medium))
+                        .foregroundStyle(palette.obiTextMuted)
+                    Text(compactRateLabel.uppercased())
+                        .font(EditorialVinylFont.labelSM(size: 11))
+                        .tracking(0.3)
+                        .foregroundStyle(palette.obiTextPrimary)
+                        .monospacedDigit()
+                        .lineLimit(1)
+                        .minimumScaleFactor(0.8)
+                }
+
+                Text(compactSpecLabel)
+                    .font(EditorialVinylFont.labelSM(size: 10))
+                    .tracking(0.2)
+                    .foregroundStyle(palette.obiTextMuted)
+                    .monospacedDigit()
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.75)
+            }
+            .padding(.vertical, EditorialVinylSpacing.gutterSM)
+            .padding(.horizontal, EditorialVinylSpacing.gutterSM)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .background(isDACHovered || isAudioPathPopoverPresented ? palette.obiSurfaceHighlight.opacity(0.65) : Color.clear)
+            .overlay {
+                Rectangle()
+                    .strokeBorder(
+                        isAudioPathPopoverPresented ? palette.obiTextPrimary.opacity(0.6) : palette.obiHairline,
+                        lineWidth: EditorialVinylSpacing.borderSecondary
+                    )
+            }
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(EditorialTactileButtonStyle())
+        .hushPointerCursor()
+        .onHover { hovering in
+            withAnimation(EditorialVinylMotion.hoverAnimation(isHovered: hovering, reduceMotion: reduceMotion)) {
+                isDACHovered = hovering
+            }
+        }
+        .popover(isPresented: $isAudioPathPopoverPresented, arrowEdge: .trailing) {
+            EditorialAudioPathPopoverView(playerStore: playerStore)
+                .environment(\.editorialPalette, palette)
+                .environment(\.l10n, l10n)
+        }
+        .help("Audio Path & DAC Diagnostics")
+        .accessibilityLabel("Audio Path: \(dacRateLabel), \(signalSpecLabel)")
     }
 }

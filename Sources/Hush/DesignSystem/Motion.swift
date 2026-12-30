@@ -42,6 +42,24 @@ public enum HushMotion {
     public static let reduceMotionFade: TimeInterval = 0.15
     public static let reduceMotionGradient: TimeInterval = 0.35
 
+    // MARK: - Editorial Mechanical Motion Tokens (see MOTION.md)
+
+    /// Micro-reaction enter duration (`0–60 ms`).
+    public static let hoverEnter: TimeInterval = 0.05
+    /// Micro-reaction exit duration (`100–120 ms`).
+    public static let hoverExit: TimeInterval = 0.11
+    /// Numeric counter transition duration (`140 ms`).
+    public static let numeric: TimeInterval = 0.14
+    /// Primary mechanical settle duration (`150 ms`).
+    public static let settle: TimeInterval = 0.15
+    /// Primary snappy mechanical duration (`160 ms`, zero bounce).
+    public static let snappyDuration: TimeInterval = 0.16
+
+    /// Base mechanical curve: `.snappy(duration: 0.16, extraBounce: 0)`.
+    public static let baseSnappy: Animation = .snappy(duration: snappyDuration, extraBounce: 0)
+    /// Alternative base settle curve: `cubic-bezier(0.22, 1.0, 0.36, 1.0)`, `150 ms`.
+    public static let baseSettle: Animation = .timingCurve(0.22, 1.0, 0.36, 1.0, duration: settle)
+
     // MARK: - Critically Damped Curves
 
     /// Primary Quiet Room settle curve: `cubic-bezier(0.22, 1.0, 0.36, 1.0)`.

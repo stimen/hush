@@ -116,21 +116,43 @@ public final class PlayerStore {
             self?.handleTrackFinished()
         }
         self.audioEngine.onDiagnosticsChanged = { [weak self] diagnostics in
-            self?.audioDiagnostics = diagnostics
+            guard let self else { return }
+            if self.audioDiagnostics != diagnostics {
+                self.audioDiagnostics = diagnostics
+            }
             if let rate = diagnostics.sourceFormat?.sampleRate, rate > 0 {
-                self?.equalizerStore.updateCurrentSampleRate(rate)
+                self.equalizerStore.updateCurrentSampleRate(rate)
             }
         }
         self.audioEngine.onAudioNotice = { [weak self] notice in
-            self?.audioNotice = notice
+            guard let self else { return }
+            if self.audioNotice != notice {
+                self.audioNotice = notice
+            }
         }
         self.audioEngine.onStateChanged = { [weak self] in
             guard let self else { return }
-            self.isPlaying = self.audioEngine.isPlaying
-            self.volume = self.audioEngine.volume
-            self.playbackAnchor = self.audioEngine.anchor
-            self.audioDiagnostics = self.audioEngine.diagnostics
-            self.audioNotice = self.audioEngine.audioNotice
+            let nextPlaying = self.audioEngine.isPlaying
+            let nextVolume = self.audioEngine.volume
+            let nextAnchor = self.audioEngine.anchor
+            let nextDiagnostics = self.audioEngine.diagnostics
+            let nextNotice = self.audioEngine.audioNotice
+
+            if self.isPlaying != nextPlaying {
+                self.isPlaying = nextPlaying
+            }
+            if self.volume != nextVolume {
+                self.volume = nextVolume
+            }
+            if self.playbackAnchor != nextAnchor {
+                self.playbackAnchor = nextAnchor
+            }
+            if self.audioDiagnostics != nextDiagnostics {
+                self.audioDiagnostics = nextDiagnostics
+            }
+            if self.audioNotice != nextNotice {
+                self.audioNotice = nextNotice
+            }
             self.syncNowPlaying()
         }
 
@@ -237,26 +259,44 @@ public final class PlayerStore {
     }
 
     public func beginScrubbing(to time: TimeInterval) {
-        isScrubbing = true
-        scrubPreviewTime = clampTime(time)
+        if !isScrubbing {
+            isScrubbing = true
+        }
+        let clamped = clampTime(time)
+        if scrubPreviewTime != clamped {
+            scrubPreviewTime = clamped
+        }
     }
 
     public func updateScrubbing(to time: TimeInterval) {
-        scrubPreviewTime = clampTime(time)
+        let clamped = clampTime(time)
+        if scrubPreviewTime != clamped {
+            scrubPreviewTime = clamped
+        }
     }
 
     public func endScrubbing(at time: TimeInterval) {
         let target = clampTime(time)
-        scrubPreviewTime = target
-        isScrubbing = false
+        if scrubPreviewTime != target {
+            scrubPreviewTime = target
+        }
+        if isScrubbing {
+            isScrubbing = false
+        }
         seek(to: target)
     }
 
     public func setVolume(_ value: Float) {
         let clamped = min(max(value, 0), 1)
         audioEngine.setVolume(clamped)
-        volume = audioEngine.volume
-        audioDiagnostics = audioEngine.diagnostics
+        let nextVolume = audioEngine.volume
+        let nextDiagnostics = audioEngine.diagnostics
+        if volume != nextVolume {
+            volume = nextVolume
+        }
+        if audioDiagnostics != nextDiagnostics {
+            audioDiagnostics = nextDiagnostics
+        }
     }
 
     public func setPureMode(_ enabled: Bool) {
