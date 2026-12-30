@@ -149,26 +149,14 @@ struct HushApp: App {
                 Divider()
 
                 Button("Toggle Queue") {
-                    let reduceMotion = NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
-                    let curve = navStore.isQueueVisible
-                        ? HushMotion.easeExit(duration: HushMotion.queueExit)
-                        : HushMotion.easeSettle(duration: HushMotion.queueEnter)
-                    withAnimation(HushMotion.animation(curve, reduceMotion: reduceMotion)) {
-                        navStore.toggleQueue()
-                    }
+                    // Hard cut (0 ms) per MOTION.md
+                    navStore.toggleQueue()
                 }
                 .keyboardShortcut("u", modifiers: .command)
 
                 Button("Toggle Sidebar") {
-                    let reduceMotion = NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
-                    withAnimation(
-                        HushMotion.animation(
-                            HushMotion.easeSettle(duration: HushMotion.pressRelease),
-                            reduceMotion: reduceMotion
-                        )
-                    ) {
-                        navStore.toggleSidebar()
-                    }
+                    // Hard cut (0 ms) per MOTION.md
+                    navStore.toggleSidebar()
                 }
                 .keyboardShortcut("s", modifiers: [.command, .option])
 

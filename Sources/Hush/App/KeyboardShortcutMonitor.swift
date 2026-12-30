@@ -10,6 +10,7 @@ public struct KeyboardShortcutMonitor: NSViewRepresentable {
     public let onToggleQueue: () -> Void
     public let onToggleSidebar: () -> Void
     public let onSelectAlbums: () -> Void
+    public let onSelectScreen: (EditorialVinylScreen) -> Void
     public let onPrevious: () -> Void
     public let onNext: () -> Void
     public let onToggleFocusMode: () -> Void
@@ -22,6 +23,7 @@ public struct KeyboardShortcutMonitor: NSViewRepresentable {
         onToggleQueue: @escaping () -> Void,
         onToggleSidebar: @escaping () -> Void,
         onSelectAlbums: @escaping () -> Void,
+        onSelectScreen: @escaping (EditorialVinylScreen) -> Void = { _ in },
         onPrevious: @escaping () -> Void,
         onNext: @escaping () -> Void,
         onToggleFocusMode: @escaping () -> Void = {},
@@ -33,6 +35,7 @@ public struct KeyboardShortcutMonitor: NSViewRepresentable {
         self.onToggleQueue = onToggleQueue
         self.onToggleSidebar = onToggleSidebar
         self.onSelectAlbums = onSelectAlbums
+        self.onSelectScreen = onSelectScreen
         self.onPrevious = onPrevious
         self.onNext = onNext
         self.onToggleFocusMode = onToggleFocusMode
@@ -197,10 +200,50 @@ public struct KeyboardShortcutMonitor: NSViewRepresentable {
                 return true
             }
 
-            // ⌘1 — Albums
+            // ⌘1 — Archive
             if matchesKey("1", ansiKeyCode: 18, characters: characters, keyCode: keyCode) {
                 if !isARepeat {
                     monitorView.onSelectAlbums()
+                }
+                return true
+            }
+
+            // ⌘2 — Album (Sleeve)
+            if matchesKey("2", ansiKeyCode: 19, characters: characters, keyCode: keyCode) {
+                if !isARepeat {
+                    monitorView.onSelectScreen(.sleeve)
+                }
+                return true
+            }
+
+            // ⌘3 — Now Playing (Focus)
+            if matchesKey("3", ansiKeyCode: 20, characters: characters, keyCode: keyCode) {
+                if !isARepeat {
+                    monitorView.onSelectScreen(.focus)
+                }
+                return true
+            }
+
+            // ⌘4 — Lyrics
+            if matchesKey("4", ansiKeyCode: 21, characters: characters, keyCode: keyCode) {
+                if !isARepeat {
+                    monitorView.onSelectScreen(.lyrics)
+                }
+                return true
+            }
+
+            // ⌘5 — Queue (kVK_ANSI_5 = 0x17 = 23)
+            if matchesKey("5", ansiKeyCode: 23, characters: characters, keyCode: keyCode) {
+                if !isARepeat {
+                    monitorView.onSelectScreen(.queue)
+                }
+                return true
+            }
+
+            // ⌘6 — Soulseek (kVK_ANSI_6 = 0x16 = 22)
+            if matchesKey("6", ansiKeyCode: 22, characters: characters, keyCode: keyCode) {
+                if !isARepeat {
+                    monitorView.onSelectScreen(.soulseek)
                 }
                 return true
             }

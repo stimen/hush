@@ -185,20 +185,26 @@ public enum EditorialVinylFormatting {
     }
 
     /// Extracts a sorted, deduplicated list of normalized uppercase genre chips across a set of albums.
-    /// Collapses hyphen/space variants (e.g. `"HIP HOP"` and `"HIP-HOP"` become one chip).
+    /// Collapses hyphen/space variants (`"HIP HOP"` / `"HIP-HOP"`) and redundant `"MUSIC"` suffixes
+    /// (`"AMBIENT"` / `"AMBIENT MUSIC"`) strictly at chip-catalog level without mutating raw track metadata.
     public static func normalizedGenreCatalog(from albums: [Album]) -> [String] {
         var displayByKey: [String: String] = [:]
 
         for album in albums {
             for genre in normalizedGenres(from: album.genre) {
-                let key = genreDedupKey(genre)
+                let chipDisplay = canonicalGenreChipDisplay(genre)
+                let key = genreDedupKey(chipDisplay)
+                guard !key.isEmpty else { continue }
                 if let existing = displayByKey[key] {
-                    // Prefer the cleaner hyphenated form when both `"HIP HOP"` and `"HIP-HOP"` exist.
-                    if !existing.contains("-") && genre.contains("-") {
-                        displayByKey[key] = genre
+                    // Prefer the cleaner hyphenated form when both `"HIP HOP"` and `"HIP-HOP"` exist,
+                    // or the shorter canonical form when one has a redundant suffix.
+                    if (!existing.contains("-") && chipDisplay.contains("-"))
+                        || chipDisplay.count < existing.count
+                    {
+                        displayByKey[key] = chipDisplay
                     }
                 } else {
-                    displayByKey[key] = genre
+                    displayByKey[key] = chipDisplay
                 }
             }
         }
@@ -208,17 +214,36 @@ public enum EditorialVinylFormatting {
         }
     }
 
-    /// Canonical deduplication key collapsing spaces, hyphens, underscores, and case (`"HIP HOP"` == `"HIP-HOP"`).
+    /// Canonical deduplication key collapsing spaces, hyphens, underscores, case, conjunction variants
+    /// (`"DRUM & BASS"` == `"DRUM AND BASS"`, `"R&B"` == `"RNB"`), and redundant trailing `"MUSIC"`
+    /// (`"AMBIENT"` == `"AMBIENT MUSIC"`).
     public static func genreDedupKey(_ genre: String) -> String {
-        let upper = genre.uppercased()
+        let stripped = canonicalGenreChipDisplay(genre)
+            .replacingOccurrences(of: " AND ", with: " N ")
+            .replacingOccurrences(of: "&", with: " N ")
+            .replacingOccurrences(of: "'N'", with: " N ")
         var scalars: [UnicodeScalar] = []
-        scalars.reserveCapacity(upper.unicodeScalars.count)
-        for scalar in upper.unicodeScalars {
+        scalars.reserveCapacity(stripped.unicodeScalars.count)
+        for scalar in stripped.unicodeScalars {
             if CharacterSet.alphanumerics.contains(scalar) {
                 scalars.append(scalar)
             }
         }
         return String(String.UnicodeScalarView(scalars))
+    }
+
+    /// Display form for genre filter chips only (never mutates stored track tags or search tokens).
+    /// Strips redundant trailing `" MUSIC"` when preceded by a genre word (e.g. `"AMBIENT MUSIC"` -> `"AMBIENT"`).
+    public static func canonicalGenreChipDisplay(_ genre: String) -> String {
+        let normalized = canonicalGenreDisplay(genre) ?? genre.trimmingCharacters(in: .whitespacesAndNewlines).uppercased()
+        let suffix = " MUSIC"
+        if normalized.count > suffix.count && normalized.hasSuffix(suffix) {
+            let trimmed = String(normalized.dropLast(suffix.count)).trimmingCharacters(in: .whitespacesAndNewlines)
+            if !trimmed.isEmpty {
+                return trimmed
+            }
+        }
+        return normalized
     }
 
     /// Returns whether an album's parsed genres match a selected normalized genre chip.

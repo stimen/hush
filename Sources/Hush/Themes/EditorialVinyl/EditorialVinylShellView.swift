@@ -193,6 +193,12 @@ public struct EditorialVinylShellView: View {
                     navStore.returnToAlbums()
                     navigate(to: .archive)
                 },
+                onSelectScreen: { screen in
+                    if screen == .soulseek {
+                        navStore.openSoulseek()
+                    }
+                    navigate(to: screen)
+                },
                 onPrevious: {
                     playerStore.previousTrack()
                 },

@@ -112,9 +112,16 @@ public struct EditorialLibraryArtistsView: View {
             ScrollView(.vertical) {
                 LazyVStack(alignment: .leading, spacing: 0) {
                     ForEach(artists) { artist in
-                        artistMasterRow(artist)
+                        EditorialArtistMasterRow(
+                            artist: artist,
+                            isSelected: artist.id == activeArtist?.id,
+                            libraryStore: libraryStore,
+                            playerStore: playerStore,
+                            onSelect: { selectedArtistID = artist.id }
+                        )
                     }
                 }
+                .transaction { $0.animation = nil }
             }
             .frame(width: 264)
             .frame(minHeight: 460, maxHeight: 680)
@@ -142,68 +149,10 @@ public struct EditorialLibraryArtistsView: View {
         }
     }
 
-    private func artistMasterRow(_ artist: LibraryArtistSummary) -> some View {
-        let isSelected = artist.id == activeArtist?.id
-        let isPlayingArtist = playerStore.currentTrack.map {
-            LibrarySearchIndex.foldSearchText($0.albumArtist) == artist.id
-                || LibrarySearchIndex.foldSearchText($0.artist) == artist.id
-        } ?? false
-
-        return Button {
-            selectedArtistID = artist.id
-        } label: {
-            HStack(spacing: EditorialVinylSpacing.gutterSM) {
-                EditorialArtworkFrame(
-                    artworkKey: artist.artworkKey,
-                    artworkCache: libraryStore.artworkCache,
-                    pixelSize: 128,
-                    fillSpace: true
-                )
-                .frame(width: 40, height: 40)
-
-                VStack(alignment: .leading, spacing: 2) {
-                    HStack(spacing: 5) {
-                        if isPlayingArtist {
-                            EditorialVermilionMarker(isPlaying: playerStore.isPlaying, size: 7)
-                        }
-                        Text(artist.name.uppercased())
-                            .font(EditorialVinylFont.labelSM(size: 11))
-                            .foregroundStyle(palette.textPrimary)
-                            .lineLimit(1)
-                    }
-
-                    Text("\(l10n.albumsPhrase(artist.albumCount)) · \(l10n.tracksPlainCount(artist.trackCount))")
-                        .font(EditorialVinylFont.labelSM(size: 9))
-                        .foregroundStyle(palette.textMuted)
-                        .monospacedDigit()
-                        .lineLimit(1)
-                }
-
-                Spacer(minLength: 0)
-            }
-            .padding(.horizontal, EditorialVinylSpacing.gutterMD)
-            .padding(.vertical, 8)
-            .background(isSelected ? palette.surfaceDim : Color.clear)
-            .overlay(alignment: .leading) {
-                if isSelected {
-                    Rectangle()
-                        .fill(palette.vermilion)
-                        .frame(width: 3)
-                }
-            }
-            .overlay(alignment: .bottom) {
-                Rectangle()
-                    .fill(palette.borderHairline)
-                    .frame(height: 1)
-            }
-            .contentShape(Rectangle())
-        }
-        .buttonStyle(.plain)
-        .hushPointerCursor()
-    }
-
     private func artistDetailPane(_ artist: LibraryArtistSummary) -> some View {
-        VStack(alignment: .leading, spacing: EditorialVinylSpacing.gutterLG) {
+        let summaryText = "\(l10n.albumsPhrase(artist.albumCount)) · \(l10n.tracksPlainCount(artist.trackCount)) · \(l10n.formatAlbumDuration(artist.totalDuration))"
+
+        return VStack(alignment: .leading, spacing: EditorialVinylSpacing.gutterLG) {
             // Artist Header
             HStack(alignment: .top, spacing: EditorialVinylSpacing.gutterMD) {
                 VStack(alignment: .leading, spacing: 6) {
@@ -212,10 +161,11 @@ public struct EditorialLibraryArtistsView: View {
                         .foregroundStyle(palette.textPrimary)
 
                     HStack(spacing: EditorialVinylSpacing.gutterSM) {
-                        Text("\(l10n.albumsPhrase(artist.albumCount)) · \(l10n.tracksPlainCount(artist.trackCount)) · \(l10n.formatAlbumDuration(artist.totalDuration))")
+                        Text(summaryText)
                             .editorialLabelSM()
                             .foregroundStyle(palette.textMuted)
                             .monospacedDigit()
+                            .editorialNumericTransition(value: summaryText)
 
                         if !artist.genres.isEmpty {
                             Text("·")
@@ -239,6 +189,7 @@ public struct EditorialLibraryArtistsView: View {
                             shuffled: false
                         )
                     }
+                    .accessibilityLabel("\(l10n.actionPlayAll) \(artist.name)")
 
                     EditorialOutlineButton(l10n.actionShuffleAll, systemImage: "shuffle") {
                         playerStore.playTracks(
@@ -248,6 +199,7 @@ public struct EditorialLibraryArtistsView: View {
                             shuffled: true
                         )
                     }
+                    .accessibilityLabel("\(l10n.actionShuffleAll) \(artist.name)")
                 }
             }
             .padding(.bottom, EditorialVinylSpacing.gutterSM)
@@ -266,7 +218,13 @@ public struct EditorialLibraryArtistsView: View {
 
                 VStack(spacing: 0) {
                     ForEach(artist.albums) { album in
-                        artistAlbumRow(album)
+                        EditorialArtistAlbumRow(
+                            album: album,
+                            libraryStore: libraryStore,
+                            playerStore: playerStore,
+                            onSelectAlbum: onSelectAlbum,
+                            onInspectQuality: onInspectQuality
+                        )
                     }
                 }
                 .overlay {
@@ -281,12 +239,14 @@ public struct EditorialLibraryArtistsView: View {
                     .tracking(1.0)
                     .foregroundStyle(palette.textMuted)
 
-                VStack(spacing: 0) {
+                LazyVStack(spacing: 0) {
                     ForEach(Array(artist.tracks.enumerated()), id: \.element.id) { index, track in
-                        compactTrackLedgerRow(
+                        EditorialArtistTrackRow(
                             index: index + 1,
                             track: track,
                             showArtist: false,
+                            libraryStore: libraryStore,
+                            playerStore: playerStore,
                             onPlay: {
                                 playerStore.playTracks(
                                     artist.tracks,
@@ -295,10 +255,13 @@ public struct EditorialLibraryArtistsView: View {
                                     sourceTitle: artist.name,
                                     shuffled: false
                                 )
-                            }
+                            },
+                            onSelectAlbum: onSelectAlbum,
+                            onInspectQuality: onInspectQuality
                         )
                     }
                 }
+                .transaction { $0.animation = nil }
                 .overlay {
                     Rectangle().strokeBorder(palette.borderHairline, lineWidth: 1)
                 }
@@ -306,11 +269,105 @@ public struct EditorialLibraryArtistsView: View {
         }
         .padding(EditorialVinylSpacing.gutterLG)
     }
+}
 
-    private func artistAlbumRow(_ album: Album) -> some View {
+// MARK: - Isolated Artist Leaf Rows
+
+@MainActor
+private struct EditorialArtistMasterRow: View {
+    let artist: LibraryArtistSummary
+    let isSelected: Bool
+    let libraryStore: LibraryStore
+    let playerStore: PlayerStore
+    let onSelect: () -> Void
+
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.editorialPalette) private var palette
+    @Environment(\.l10n) private var l10n
+    @State private var isHovered: Bool = false
+
+    var body: some View {
+        let isPlayingArtist = playerStore.currentTrack.map {
+            LibrarySearchIndex.foldSearchText($0.albumArtist) == artist.id
+                || LibrarySearchIndex.foldSearchText($0.artist) == artist.id
+        } ?? false
+        let isActivePlaying = isPlayingArtist && playerStore.isPlaying
+
+        Button(action: onSelect) {
+            HStack(spacing: EditorialVinylSpacing.gutterSM) {
+                EditorialArtworkFrame(
+                    artworkKey: artist.artworkKey,
+                    artworkCache: libraryStore.artworkCache,
+                    pixelSize: 128,
+                    fillSpace: true
+                )
+                .frame(width: 40, height: 40)
+
+                VStack(alignment: .leading, spacing: 2) {
+                    HStack(spacing: 5) {
+                        if isPlayingArtist {
+                            EditorialVermilionMarker(isPlaying: isActivePlaying, size: 7)
+                        }
+                        Text(artist.name.uppercased())
+                            .font(EditorialVinylFont.labelSM(size: 11))
+                            .foregroundStyle(palette.textPrimary)
+                            .lineLimit(1)
+                    }
+
+                    Text("\(l10n.albumsPhrase(artist.albumCount)) · \(l10n.tracksPlainCount(artist.trackCount))")
+                        .font(EditorialVinylFont.labelSM(size: 9))
+                        .foregroundStyle(palette.textMuted)
+                        .monospacedDigit()
+                        .lineLimit(1)
+                }
+
+                Spacer(minLength: 0)
+            }
+            .padding(.horizontal, EditorialVinylSpacing.gutterMD)
+            .padding(.vertical, 8)
+            .background(isSelected ? palette.surfaceDim : (isHovered ? palette.surfaceDim.opacity(0.45) : Color.clear))
+            .overlay(alignment: .leading) {
+                if isSelected {
+                    Rectangle()
+                        .fill(palette.vermilion)
+                        .frame(width: 3)
+                }
+            }
+            .overlay(alignment: .bottom) {
+                Rectangle()
+                    .fill(palette.borderHairline)
+                    .frame(height: 1)
+            }
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .hushPointerCursor()
+        .onHover { hovering in
+            withAnimation(EditorialVinylMotion.hoverAnimation(isHovered: hovering, reduceMotion: reduceMotion)) {
+                isHovered = hovering
+            }
+        }
+        .accessibilityLabel("\(artist.name), \(l10n.albumsPhrase(artist.albumCount)), \(l10n.tracksPlainCount(artist.trackCount))")
+        .accessibilityAddTraits(isSelected ? .isSelected : [])
+    }
+}
+
+@MainActor
+private struct EditorialArtistAlbumRow: View {
+    let album: Album
+    let libraryStore: LibraryStore
+    let playerStore: PlayerStore
+    let onSelectAlbum: (Album) -> Void
+    let onInspectQuality: (QualityInspectionRequest) -> Void
+
+    @Environment(\.editorialPalette) private var palette
+    @Environment(\.l10n) private var l10n
+
+    var body: some View {
         let isCurrentAlbum = playerStore.currentTrack?.albumID == album.id
+        let isPlayingThisAlbum = isCurrentAlbum && playerStore.isPlaying
 
-        return HStack(spacing: EditorialVinylSpacing.gutterMD) {
+        HStack(spacing: EditorialVinylSpacing.gutterMD) {
             EditorialArtworkFrame(
                 artworkKey: album.artworkKey,
                 artworkCache: libraryStore.artworkCache,
@@ -322,7 +379,7 @@ public struct EditorialLibraryArtistsView: View {
             VStack(alignment: .leading, spacing: 3) {
                 HStack(spacing: EditorialVinylSpacing.gutterSM) {
                     if isCurrentAlbum {
-                        EditorialVermilionMarker(isPlaying: playerStore.isPlaying, size: 7)
+                        EditorialVermilionMarker(isPlaying: isPlayingThisAlbum, size: 7)
                     }
                     Text(album.title.uppercased())
                         .editorialHeadlineMD()
@@ -331,11 +388,9 @@ public struct EditorialLibraryArtistsView: View {
                 }
 
                 HStack(spacing: EditorialVinylSpacing.gutterSM) {
-                    if let year = album.year {
-                        Text(String(year))
-                            .monospacedDigit()
-                        Text("·")
-                    }
+                    Text(album.year.map(String.init) ?? "—")
+                        .monospacedDigit()
+                    Text("·")
                     Text(l10n.tracksPlainCount(album.trackCount))
                         .monospacedDigit()
                     if let fmt = album.primaryFormatSummary {
@@ -351,12 +406,22 @@ public struct EditorialLibraryArtistsView: View {
             Spacer(minLength: EditorialVinylSpacing.gutterSM)
 
             HStack(spacing: EditorialVinylSpacing.gutterXS) {
-                EditorialOutlineButton(l10n.actionCue, systemImage: "play.fill") {
-                    playerStore.playAlbum(album)
+                EditorialOutlineButton(
+                    isPlayingThisAlbum ? l10n.actionPause : l10n.actionCue,
+                    systemImage: isPlayingThisAlbum ? "pause.fill" : "play.fill"
+                ) {
+                    if isCurrentAlbum {
+                        playerStore.togglePlayPause()
+                    } else {
+                        playerStore.playAlbum(album)
+                    }
                 }
+                .accessibilityLabel("\(isPlayingThisAlbum ? l10n.actionPause : l10n.actionCue) \(album.title)")
+
                 EditorialOutlineButton(l10n.navAlbum) {
                     onSelectAlbum(album)
                 }
+                .accessibilityLabel("\(l10n.menuOpenAlbum) \(album.title)")
             }
         }
         .padding(EditorialVinylSpacing.gutterSM + 2)
@@ -378,19 +443,32 @@ public struct EditorialLibraryArtistsView: View {
             }
         }
     }
+}
 
-    private func compactTrackLedgerRow(
-        index: Int,
-        track: Track,
-        showArtist: Bool,
-        onPlay: @escaping () -> Void
-    ) -> some View {
+@MainActor
+private struct EditorialArtistTrackRow: View {
+    let index: Int
+    let track: Track
+    let showArtist: Bool
+    let libraryStore: LibraryStore
+    let playerStore: PlayerStore
+    let onPlay: () -> Void
+    let onSelectAlbum: (Album) -> Void
+    let onInspectQuality: (QualityInspectionRequest) -> Void
+
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.editorialPalette) private var palette
+    @Environment(\.l10n) private var l10n
+    @State private var isHovered: Bool = false
+
+    var body: some View {
         let isCurrent = playerStore.currentTrack?.id == track.id
+        let isPlaying = isCurrent && playerStore.isPlaying
 
-        return Button(action: onPlay) {
+        Button(action: onPlay) {
             HStack(spacing: EditorialVinylSpacing.gutterMD) {
                 if isCurrent {
-                    EditorialVermilionMarker(isPlaying: playerStore.isPlaying, size: 7)
+                    EditorialVermilionMarker(isPlaying: isPlaying, size: 7)
                         .frame(width: 26, alignment: .leading)
                 } else {
                     Text(EditorialVinylFormatting.zeroPaddedIndex(index))
@@ -434,7 +512,7 @@ public struct EditorialLibraryArtistsView: View {
             }
             .padding(.horizontal, EditorialVinylSpacing.gutterMD)
             .frame(height: 36)
-            .background(isCurrent ? palette.surfaceDim : palette.canvas)
+            .background(isCurrent ? palette.surfaceDim : (isHovered ? palette.surfaceDim.opacity(0.45) : palette.canvas))
             .overlay(alignment: .bottom) {
                 Rectangle().fill(palette.borderHairline).frame(height: 1)
             }
@@ -442,6 +520,12 @@ public struct EditorialLibraryArtistsView: View {
         }
         .buttonStyle(.plain)
         .hushPointerCursor()
+        .onHover { hovering in
+            withAnimation(EditorialVinylMotion.hoverAnimation(isHovered: hovering, reduceMotion: reduceMotion)) {
+                isHovered = hovering
+            }
+        }
+        .accessibilityLabel("\(track.title), \(track.albumTitle), \(EditorialVinylFormatting.formatEditorialDuration(track.duration))")
         .contextMenu {
             Button(l10n.actionCue, action: onPlay)
             Button(l10n.menuPlayNext) { playerStore.queueStore.playNext(track) }
@@ -484,26 +568,11 @@ public struct EditorialLibrarySongsView: View {
                 ScrollView(.horizontal, showsIndicators: false) {
                     HStack(spacing: EditorialVinylSpacing.gutterXS) {
                         ForEach(EditorialSongFormatFilter.allCases) { filter in
-                            let selected = formatFilter == filter
-                            Button {
-                                formatFilter = filter
-                            } label: {
-                                Text(filter.title(isRU: isRU))
-                                    .editorialLabelSM()
-                                    .foregroundStyle(selected ? palette.controlOnFill : palette.textPrimary)
-                                    .padding(.horizontal, EditorialVinylSpacing.gutterSM + 2)
-                                    .frame(height: 28)
-                                    .background(selected ? palette.controlFill : palette.canvas)
-                                    .overlay {
-                                        Rectangle()
-                                            .strokeBorder(
-                                                selected ? palette.borderPrimary : palette.borderHairline,
-                                                lineWidth: 1
-                                            )
-                                    }
-                            }
-                            .buttonStyle(EditorialTactileButtonStyle(pressedScale: 0.97))
-                            .hushPointerCursor()
+                            EditorialSongFormatChip(
+                                title: filter.title(isRU: isRU),
+                                isSelected: formatFilter == filter,
+                                action: { formatFilter = filter }
+                            )
                         }
                     }
                 }
@@ -511,6 +580,13 @@ public struct EditorialLibrarySongsView: View {
                 Spacer(minLength: EditorialVinylSpacing.gutterSM)
 
                 if !displayedTracks.isEmpty {
+                    Text(l10n.tracksPlainCount(displayedTracks.count))
+                        .editorialLabelSM()
+                        .foregroundStyle(palette.textMuted)
+                        .monospacedDigit()
+                        .editorialNumericTransition(value: displayedTracks.count)
+                        .lineLimit(1)
+
                     EditorialOutlineButton(l10n.actionPlayAll, systemImage: "play.fill") {
                         playerStore.playTracks(
                             displayedTracks,
@@ -519,6 +595,7 @@ public struct EditorialLibrarySongsView: View {
                             shuffled: false
                         )
                     }
+                    .accessibilityLabel(l10n.actionPlayAll)
 
                     EditorialOutlineButton(l10n.actionShuffleAll, systemImage: "shuffle") {
                         playerStore.playTracks(
@@ -528,6 +605,7 @@ public struct EditorialLibrarySongsView: View {
                             shuffled: true
                         )
                     }
+                    .accessibilityLabel(l10n.actionShuffleAll)
                 }
 
                 songSortMenu
@@ -560,9 +638,18 @@ public struct EditorialLibrarySongsView: View {
 
                 LazyVStack(spacing: 0) {
                     ForEach(Array(displayedTracks.enumerated()), id: \.element.id) { index, track in
-                        songRow(index: index + 1, track: track)
+                        EditorialSongLedgerRow(
+                            index: index + 1,
+                            track: track,
+                            libraryStore: libraryStore,
+                            playerStore: playerStore,
+                            onPlay: { playFromRow(track) },
+                            onSelectAlbum: onSelectAlbum,
+                            onInspectQuality: onInspectQuality
+                        )
                     }
                 }
+                .transaction { $0.animation = nil }
             }
             .overlay {
                 Rectangle().strokeBorder(palette.borderHairline, lineWidth: 1)
@@ -616,88 +703,7 @@ public struct EditorialLibrarySongsView: View {
         }
         .menuStyle(.borderlessButton)
         .fixedSize()
-    }
-
-    private func songRow(index: Int, track: Track) -> some View {
-        let isCurrent = playerStore.currentTrack?.id == track.id
-
-        return HStack(spacing: EditorialVinylSpacing.gutterMD) {
-            if isCurrent {
-                EditorialVermilionMarker(isPlaying: playerStore.isPlaying, size: 7)
-                    .frame(width: 32, alignment: .leading)
-            } else {
-                Text(EditorialVinylFormatting.zeroPaddedIndex(index))
-                    .font(EditorialVinylFont.labelSM(size: 10))
-                    .foregroundStyle(palette.textMuted)
-                    .monospacedDigit()
-                    .frame(width: 32, alignment: .leading)
-            }
-
-            Button {
-                playFromRow(track)
-            } label: {
-                Text(track.title)
-                    .font(EditorialVinylFont.bodyMD(size: 12.5))
-                    .foregroundStyle(isCurrent ? palette.vermilion : palette.textPrimary)
-                    .lineLimit(1)
-                    .frame(maxWidth: .infinity, alignment: .leading)
-            }
-            .buttonStyle(.plain)
-
-            Text(track.artist)
-                .font(EditorialVinylFont.labelSM(size: 10.5))
-                .foregroundStyle(palette.textSecondary)
-                .lineLimit(1)
-                .frame(width: 170, alignment: .leading)
-
-            Button {
-                if let album = libraryStore.album(forID: track.albumID) {
-                    onSelectAlbum(album)
-                }
-            } label: {
-                Text(track.albumTitle)
-                    .font(EditorialVinylFont.labelSM(size: 10.5))
-                    .foregroundStyle(palette.textMuted)
-                    .lineLimit(1)
-                    .frame(width: 190, alignment: .leading)
-            }
-            .buttonStyle(.plain)
-
-            Text(track.format.compactBadge)
-                .font(EditorialVinylFont.labelSM(size: 10))
-                .foregroundStyle(palette.textMuted)
-                .monospacedDigit()
-                .frame(width: 104, alignment: .trailing)
-
-            Text(EditorialVinylFormatting.formatEditorialDuration(track.duration))
-                .font(EditorialVinylFont.labelSM(size: 10))
-                .foregroundStyle(palette.textSecondary)
-                .monospacedDigit()
-                .frame(width: 52, alignment: .trailing)
-        }
-        .padding(.horizontal, EditorialVinylSpacing.gutterMD)
-        .frame(height: 38)
-        .background(isCurrent ? palette.surfaceDim : palette.canvas)
-        .contentShape(Rectangle())
-        .onTapGesture {
-            playFromRow(track)
-        }
-        .overlay(alignment: .bottom) {
-            Rectangle().fill(palette.borderHairline).frame(height: 1)
-        }
-        .hushPointerCursor()
-        .contextMenu {
-            Button(l10n.actionCue) { playFromRow(track) }
-            Button(l10n.menuPlayNext) { playerStore.queueStore.playNext(track) }
-            Button(l10n.menuAddToQueue) { playerStore.queueStore.addToQueue(track) }
-            if let album = libraryStore.album(forID: track.albumID) {
-                Button(l10n.menuOpenAlbum) { onSelectAlbum(album) }
-            }
-            Divider()
-            Button(l10n.menuInspectQuality) {
-                onInspectQuality(.forTrack(track))
-            }
-        }
+        .accessibilityLabel(sortOrder.title(isRU: isRU))
     }
 
     private func playFromRow(_ track: Track) {
@@ -755,6 +761,149 @@ public struct EditorialLibrarySongsView: View {
             displayedTracks = filtered.sorted {
                 if $0.duration != $1.duration { return $0.duration > $1.duration }
                 return $0.title.localizedStandardCompare($1.title) == .orderedAscending
+            }
+        }
+    }
+}
+
+// MARK: - Isolated Song Ledger Leaf Components
+
+@MainActor
+private struct EditorialSongFormatChip: View {
+    let title: String
+    let isSelected: Bool
+    let action: () -> Void
+
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.editorialPalette) private var palette
+    @State private var isHovered: Bool = false
+
+    var body: some View {
+        Button(action: action) {
+            Text(title)
+                .editorialLabelSM()
+                .foregroundStyle(isSelected ? palette.controlOnFill : palette.textPrimary)
+                .padding(.horizontal, EditorialVinylSpacing.gutterSM + 2)
+                .frame(height: 28)
+                .background(isSelected ? palette.controlFill : (isHovered ? palette.surfaceDim : palette.canvas))
+                .overlay {
+                    Rectangle()
+                        .strokeBorder(
+                            (isSelected || isHovered) ? palette.borderPrimary : palette.borderHairline,
+                            lineWidth: 1
+                        )
+                }
+                .contentShape(Rectangle())
+        }
+        .buttonStyle(EditorialTactileButtonStyle())
+        .hushPointerCursor()
+        .onHover { hovering in
+            withAnimation(EditorialVinylMotion.hoverAnimation(isHovered: hovering, reduceMotion: reduceMotion)) {
+                isHovered = hovering
+            }
+        }
+        .accessibilityLabel(title)
+        .accessibilityAddTraits(isSelected ? .isSelected : [])
+    }
+}
+
+@MainActor
+private struct EditorialSongLedgerRow: View {
+    let index: Int
+    let track: Track
+    let libraryStore: LibraryStore
+    let playerStore: PlayerStore
+    let onPlay: () -> Void
+    let onSelectAlbum: (Album) -> Void
+    let onInspectQuality: (QualityInspectionRequest) -> Void
+
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.editorialPalette) private var palette
+    @Environment(\.l10n) private var l10n
+    @State private var isHovered: Bool = false
+
+    var body: some View {
+        let isCurrent = playerStore.currentTrack?.id == track.id
+        let isPlaying = isCurrent && playerStore.isPlaying
+
+        HStack(spacing: EditorialVinylSpacing.gutterMD) {
+            if isCurrent {
+                EditorialVermilionMarker(isPlaying: isPlaying, size: 7)
+                    .frame(width: 32, alignment: .leading)
+            } else {
+                Text(EditorialVinylFormatting.zeroPaddedIndex(index))
+                    .font(EditorialVinylFont.labelSM(size: 10))
+                    .foregroundStyle(palette.textMuted)
+                    .monospacedDigit()
+                    .frame(width: 32, alignment: .leading)
+            }
+
+            Button(action: onPlay) {
+                Text(track.title)
+                    .font(EditorialVinylFont.bodyMD(size: 12.5))
+                    .foregroundStyle(isCurrent ? palette.vermilion : palette.textPrimary)
+                    .lineLimit(1)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+            }
+            .buttonStyle(.plain)
+            .accessibilityLabel("\(track.title), \(track.artist)")
+
+            Text(track.artist)
+                .font(EditorialVinylFont.labelSM(size: 10.5))
+                .foregroundStyle(palette.textSecondary)
+                .lineLimit(1)
+                .frame(width: 170, alignment: .leading)
+
+            Button {
+                if let album = libraryStore.album(forID: track.albumID) {
+                    onSelectAlbum(album)
+                }
+            } label: {
+                Text(track.albumTitle)
+                    .font(EditorialVinylFont.labelSM(size: 10.5))
+                    .foregroundStyle(palette.textMuted)
+                    .lineLimit(1)
+                    .frame(width: 190, alignment: .leading)
+            }
+            .buttonStyle(.plain)
+            .accessibilityLabel("\(l10n.menuOpenAlbum): \(track.albumTitle)")
+
+            Text(track.format.compactBadge)
+                .font(EditorialVinylFont.labelSM(size: 10))
+                .foregroundStyle(palette.textMuted)
+                .monospacedDigit()
+                .frame(width: 104, alignment: .trailing)
+
+            Text(EditorialVinylFormatting.formatEditorialDuration(track.duration))
+                .font(EditorialVinylFont.labelSM(size: 10))
+                .foregroundStyle(palette.textSecondary)
+                .monospacedDigit()
+                .frame(width: 52, alignment: .trailing)
+        }
+        .padding(.horizontal, EditorialVinylSpacing.gutterMD)
+        .frame(height: 38)
+        .background(isCurrent ? palette.surfaceDim : (isHovered ? palette.surfaceDim.opacity(0.45) : palette.canvas))
+        .contentShape(Rectangle())
+        .onTapGesture(perform: onPlay)
+        .overlay(alignment: .bottom) {
+            Rectangle().fill(palette.borderHairline).frame(height: 1)
+        }
+        .hushPointerCursor()
+        .onHover { hovering in
+            withAnimation(EditorialVinylMotion.hoverAnimation(isHovered: hovering, reduceMotion: reduceMotion)) {
+                isHovered = hovering
+            }
+        }
+        .contextMenu {
+            Button(l10n.actionCue, action: onPlay)
+            Button(l10n.menuPlayNext) { playerStore.queueStore.playNext(track) }
+            Button(l10n.menuAddToQueue) { playerStore.queueStore.addToQueue(track) }
+            if let album = libraryStore.album(forID: track.albumID) {
+                Button(l10n.menuOpenAlbum) { onSelectAlbum(album) }
+            }
+            Divider()
+            Button(l10n.menuInspectQuality) {
+                onInspectQuality(.forTrack(track))
             }
         }
     }

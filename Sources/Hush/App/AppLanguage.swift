@@ -630,7 +630,7 @@ public struct HushStrings: Equatable, Sendable {
     public var archiveTabArtists: String { isRU ? "АРТИСТЫ" : "ARTISTS" }
     public var archiveTabSongs: String { isRU ? "ТРЕКИ" : "SONGS" }
     public var instantSearchPlaceholder: String {
-        isRU ? "Поиск альбомов, артистов, треков, 24/96… (⌘F)" : "Search albums, artists, songs, 24/96… (⌘F)"
+        isRU ? "Альбомы, артисты, треки, 24/96…" : "Albums, artists, songs, 24/96…"
     }
     public var actionPlayAll: String { isRU ? "СЛУШАТЬ ВСЕ" : "PLAY ALL" }
     public var actionShuffleAll: String { isRU ? "ПЕРЕМЕШАТЬ" : "SHUFFLE" }

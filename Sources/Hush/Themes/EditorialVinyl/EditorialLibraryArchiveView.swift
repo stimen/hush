@@ -1,10 +1,16 @@
+import AppKit
 import SwiftUI
 
 /// Editorial Vinyl Sleeve library catalog screen.
 ///
-/// Features normalized/deduplicated genre filters, flat search, 2-level Swiss grid hierarchy,
-/// static neutral format metadata badges, calm single-marker active state semantics,
-/// tight title-to-artist rhythm with zero mid-card gaps, and no duplicate theme controls.
+/// Conforms to `MOTION.md`:
+/// - Fixed segment `АЛЬБОМЫ / АРТИСТЫ / ТРЕКИ` uses local `matchedGeometryEffect` (`0.16s`, zero bounce)
+///   on its active background only, while the content area below performs a `0 ms` hard cut.
+/// - Genre filter chips invert instantaneously with zero `matchedGeometryEffect`, flanked by `1px` `‹`/`›`
+///   mouse steppers and direct 1:1 mouse-wheel horizontal scrolling.
+/// - `LazyVGrid` enforces `.transaction { $0.animation = nil }` so filtering, sorting, and live resize never animate.
+/// - `playerStore` playback observation is isolated inside `EditorialSleeveCardCell` leaf views so ticks and
+///   Play/Pause toggles never redraw the grid or header.
 @MainActor
 public struct EditorialLibraryArchiveView: View {
     public let libraryStore: LibraryStore
@@ -18,6 +24,8 @@ public struct EditorialLibraryArchiveView: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.editorialPalette) private var palette
     @Environment(\.l10n) private var l10n
+    @Namespace private var subModeNamespace
+
     @State private var subMode: EditorialArchiveSubMode = .albums
     @State private var selectedGenre: String? = nil
     @State private var searchQuery: String = ""
@@ -175,10 +183,10 @@ public struct EditorialLibraryArchiveView: View {
     // MARK: - Top Index Header
 
     private func archiveHeader(availableWidth: CGFloat) -> some View {
-        let isCompactHeader = availableWidth < 700
+        let isCompactHeader = availableWidth < 780
 
         return VStack(alignment: .leading, spacing: EditorialVinylSpacing.gutterLG) {
-            if isCompactHeader {
+            if availableWidth < 640 {
                 VStack(alignment: .leading, spacing: EditorialVinylSpacing.gutterMD) {
                     titleAndCountCluster
                     headerUtilityStrip
@@ -191,26 +199,53 @@ public struct EditorialLibraryArchiveView: View {
                 }
             }
 
-            // Hairline-divided Sub-Mode Tabs (Albums / Artists / Songs), Genre Filters, Sort & Instant Search (⌘F)
+            // Hairline-divided Sub-Mode Tabs (Albums / Artists / Songs), Sort & Instant Search (⌘F), Genre Ribbon
             VStack(alignment: .leading, spacing: EditorialVinylSpacing.gutterSM) {
                 Rectangle()
                     .fill(palette.borderHairline)
                     .frame(height: EditorialVinylSpacing.borderSecondary)
 
-                HStack(spacing: EditorialVinylSpacing.gutterSM) {
-                    archiveSubModeStrip
+                if isCompactHeader {
+                    VStack(alignment: .leading, spacing: EditorialVinylSpacing.gutterSM) {
+                        archiveSubModeStrip
 
-                    Spacer(minLength: EditorialVinylSpacing.gutterSM)
-
-                    if subMode == .albums {
-                        sortMenu
+                        HStack(spacing: EditorialVinylSpacing.gutterSM) {
+                            if subMode == .albums {
+                                sortMenu
+                            }
+                            searchField
+                                .frame(maxWidth: .infinity)
+                        }
                     }
-                    searchField
-                        .frame(width: isCompactHeader ? 210 : 284)
+                } else {
+                    HStack(spacing: EditorialVinylSpacing.gutterSM) {
+                        archiveSubModeStrip
+
+                        Spacer(minLength: EditorialVinylSpacing.gutterSM)
+
+                        if subMode == .albums {
+                            sortMenu
+                        }
+                        searchField
+                            .frame(minWidth: 270, idealWidth: 320, maxWidth: 350)
+                    }
                 }
 
                 if !availableGenres.isEmpty {
-                    genreFilterStrip
+                    EditorialGenreRibbonView(
+                        allLabel: l10n.allFilterLabel(count: libraryStore.albums.count),
+                        allCount: libraryStore.albums.count,
+                        genres: availableGenres,
+                        selectedGenre: selectedGenre,
+                        onSelectGenre: { nextGenre in
+                            // Hard cut (0 ms): no withAnimation on filter change so LazyVGrid never flies.
+                            var tx = Transaction(animation: nil)
+                            tx.disablesAnimations = true
+                            withTransaction(tx) {
+                                selectedGenre = nextGenre
+                            }
+                        }
+                    )
                 }
             }
         }
@@ -223,15 +258,19 @@ public struct EditorialLibraryArchiveView: View {
     }
 
     private var titleAndCountCluster: some View {
-        HStack(alignment: .firstTextBaseline, spacing: EditorialVinylSpacing.gutterMD) {
+        let countLine = pressingCountLine
+
+        return HStack(alignment: .firstTextBaseline, spacing: EditorialVinylSpacing.gutterMD) {
             Text(l10n.navArchive)
                 .editorialDisplayLG()
                 .foregroundStyle(palette.textPrimary)
                 .lineLimit(1)
 
-            Text(pressingCountLine)
+            Text(countLine)
                 .editorialLabelMD()
                 .foregroundStyle(palette.textMuted)
+                .monospacedDigit()
+                .editorialNumericTransition(value: countLine)
                 .lineLimit(1)
                 .truncationMode(.tail)
                 .help(libraryStore.displayFolderPath.isEmpty ? vaultTitle : libraryStore.displayFolderPath)
@@ -251,7 +290,6 @@ public struct EditorialLibraryArchiveView: View {
 
     private var headerUtilityStrip: some View {
         HStack(spacing: EditorialVinylSpacing.gutterSM) {
-            // Quick Folder Menu (uniform .medium icon weight; single authoritative THEME button stays in obi-strip)
             Menu {
                 Button(l10n.menuChooseFolder) {
                     libraryStore.chooseFolder()
@@ -286,9 +324,13 @@ public struct EditorialLibraryArchiveView: View {
             .menuStyle(.borderlessButton)
             .fixedSize()
             .help("Manage local music folder")
+            .accessibilityLabel(l10n.vaultMenuLabel)
         }
     }
 
+    /// Fixed segmented control (`АЛЬБОМЫ / АРТИСТЫ / ТРЕКИ`):
+    /// - Content switch is a `0 ms` hard cut (no `withAnimation` around `subMode = mode`).
+    /// - Local `matchedGeometryEffect` (`0.16s`, zero bounce) moves only the active segment fill.
     private var archiveSubModeStrip: some View {
         HStack(spacing: EditorialVinylSpacing.gutterXS) {
             ForEach(EditorialArchiveSubMode.allCases) { mode in
@@ -302,22 +344,39 @@ public struct EditorialLibraryArchiveView: View {
                 }()
 
                 Button {
-                    withAnimation(EditorialVinylMotion.animation(EditorialVinylMotion.stateChange, reduceMotion: reduceMotion)) {
-                        subMode = mode
-                    }
+                    subMode = mode
                 } label: {
                     HStack(spacing: 6) {
                         Text(mode.title(l10n: l10n))
                             .editorialLabelSM()
+                            .lineLimit(1)
                         Text("\(count)")
                             .font(EditorialVinylFont.labelSM(size: 10))
                             .monospacedDigit()
+                            .editorialNumericTransition(value: count)
                             .foregroundStyle(isSelected ? palette.vermilion : palette.textMuted)
                     }
                     .foregroundStyle(isSelected ? palette.controlOnFill : palette.textPrimary)
                     .padding(.horizontal, EditorialVinylSpacing.gutterMD)
                     .frame(height: 30)
-                    .background(isSelected ? palette.controlFill : palette.canvas)
+                    .background {
+                        ZStack {
+                            Rectangle()
+                                .fill(palette.canvas)
+                            if isSelected {
+                                Rectangle()
+                                    .fill(palette.controlFill)
+                                    .matchedGeometryEffect(id: "archive.submode.fill", in: subModeNamespace)
+                            }
+                        }
+                        .animation(
+                            EditorialVinylMotion.animation(
+                                EditorialVinylMotion.segmentIndicator,
+                                reduceMotion: reduceMotion
+                            ),
+                            value: subMode
+                        )
+                    }
                     .overlay {
                         Rectangle()
                             .strokeBorder(
@@ -325,52 +384,15 @@ public struct EditorialLibraryArchiveView: View {
                                 lineWidth: EditorialVinylSpacing.borderSecondary
                             )
                     }
+                    .contentShape(Rectangle())
                 }
-                .buttonStyle(EditorialTactileButtonStyle(pressedScale: 0.97))
+                .buttonStyle(EditorialTactileButtonStyle())
                 .hushPointerCursor()
+                .accessibilityLabel("\(mode.title(l10n: l10n)), \(count)")
+                .accessibilityAddTraits(isSelected ? .isSelected : [])
             }
         }
-    }
-
-    private var genreFilterStrip: some View {
-        ScrollView(.horizontal, showsIndicators: false) {
-            HStack(spacing: EditorialVinylSpacing.gutterXS) {
-                EditorialGenreFilterChip(
-                    title: l10n.allFilterLabel(count: libraryStore.albums.count),
-                    isSelected: selectedGenre == nil,
-                    action: {
-                        withAnimation(EditorialVinylMotion.animation(EditorialVinylMotion.stateChange, reduceMotion: reduceMotion)) {
-                            selectedGenre = nil
-                        }
-                    }
-                )
-
-                ForEach(availableGenres, id: \.self) { genre in
-                    let isSelected = selectedGenre.map {
-                        EditorialVinylFormatting.genreDedupKey($0) == EditorialVinylFormatting.genreDedupKey(genre)
-                    } ?? false
-                    EditorialGenreFilterChip(
-                        title: genre,
-                        isSelected: isSelected,
-                        action: {
-                            withAnimation(EditorialVinylMotion.animation(EditorialVinylMotion.stateChange, reduceMotion: reduceMotion)) {
-                                selectedGenre = isSelected ? nil : genre
-                            }
-                        }
-                    )
-                }
-            }
-            .padding(.trailing, 20)
-        }
-        .overlay(alignment: .trailing) {
-            LinearGradient(
-                colors: [palette.canvas.opacity(0), palette.canvas],
-                startPoint: .leading,
-                endPoint: .trailing
-            )
-            .frame(width: 20)
-            .allowsHitTesting(false)
-        }
+        .fixedSize(horizontal: true, vertical: false)
     }
 
     private var sortMenu: some View {
@@ -407,6 +429,7 @@ public struct EditorialLibraryArchiveView: View {
         .menuStyle(.borderlessButton)
         .fixedSize()
         .help("Sort catalog pressings")
+        .accessibilityLabel(l10n.sortLabel(libraryStore.sortOrder))
     }
 
     private var searchField: some View {
@@ -420,19 +443,32 @@ public struct EditorialLibraryArchiveView: View {
                 .editorialLabelSM()
                 .foregroundStyle(palette.textPrimary)
                 .focused($isSearchFocused)
+                .accessibilityLabel(l10n.instantSearchPlaceholder)
 
-            if !searchQuery.isEmpty {
-                Button {
-                    searchQuery = ""
-                } label: {
-                    Image(systemName: "xmark")
-                        .font(.system(size: 10, weight: .medium))
+            // Fixed-width trailing slot prevents layout shift when switching between `⌘F` hint and clear button.
+            ZStack {
+                if !searchQuery.isEmpty {
+                    Button {
+                        searchQuery = ""
+                    } label: {
+                        Image(systemName: "xmark")
+                            .font(.system(size: 10, weight: .medium))
+                            .foregroundStyle(palette.textMuted)
+                            .frame(width: 20, height: 20)
+                            .contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain)
+                    .hushPointerCursor()
+                    .help(l10n.actionClear)
+                    .accessibilityLabel(l10n.actionClear)
+                } else {
+                    Text("⌘F")
+                        .font(EditorialVinylFont.labelSM(size: 9))
                         .foregroundStyle(palette.textMuted)
-                        .frame(width: 16, height: 16)
+                        .allowsHitTesting(false)
                 }
-                .buttonStyle(.plain)
-                .help("Clear search query")
             }
+            .frame(width: 22, height: 20, alignment: .trailing)
         }
         .padding(.horizontal, EditorialVinylSpacing.gutterSM)
         .frame(height: 30)
@@ -445,7 +481,7 @@ public struct EditorialLibraryArchiveView: View {
                 )
         }
         .animation(
-            EditorialVinylMotion.animation(EditorialVinylMotion.stateChange, reduceMotion: reduceMotion),
+            EditorialVinylMotion.hoverAnimation(isHovered: isSearchFocused, reduceMotion: reduceMotion),
             value: isSearchFocused
         )
     }
@@ -535,6 +571,7 @@ public struct EditorialLibraryArchiveView: View {
             Text(total > 0 ? "\(l10n.indexingBadge) · \(processed) / \(total)" : l10n.scanningLocalVault)
                 .editorialHeadlineMD()
                 .foregroundStyle(palette.textPrimary)
+                .monospacedDigit()
 
             Text(libraryStore.displayFolderPath.isEmpty ? vaultTitle : libraryStore.displayFolderPath.uppercased())
                 .editorialLabelSM()
@@ -574,46 +611,22 @@ public struct EditorialLibraryArchiveView: View {
         let columns = [
             GridItem(.adaptive(minimum: 230, maximum: 310), spacing: 0, alignment: .top)
         ]
-        let currentAlbumID = playerStore.currentTrack?.albumID
 
         return LazyVGrid(columns: columns, alignment: .leading, spacing: 0) {
             ForEach(filteredAlbums) { album in
-                let isCurrentAlbum = album.id == currentAlbumID
-                let isPlayingThisAlbum = isCurrentAlbum && playerStore.isPlaying
-
-                EditorialSleeveCard(
+                EditorialSleeveCardCell(
                     album: album,
-                    artworkCache: libraryStore.artworkCache,
-                    artworkNamespace: artworkNamespace,
-                    isCurrentAlbum: isCurrentAlbum,
-                    isPlayingThisAlbum: isPlayingThisAlbum,
-                    hasCustomArtwork: libraryStore.hasCustomArtwork(forAlbumID: album.id),
+                    libraryStore: libraryStore,
+                    playerStore: playerStore,
                     onSelect: { onSelectAlbum(album) },
-                    onCueOrToggle: {
-                        if isCurrentAlbum {
-                            playerStore.togglePlayPause()
-                        } else {
-                            playerStore.playAlbum(album)
-                        }
-                    },
-                    onPlayAlbum: { playerStore.playAlbum(album) },
-                    onShuffleAlbum: { playerStore.playAlbum(album, shuffled: true) },
-                    onAddToQueue: {
-                        for track in album.tracks {
-                            playerStore.queueStore.addToQueue(track)
-                        }
-                    },
-                    onOpenFocusMode: {
-                        if !isCurrentAlbum {
-                            playerStore.playAlbum(album)
-                        }
-                        onOpenFocusMode()
-                    },
-                    onChooseCustomArtwork: { libraryStore.chooseCustomArtwork(for: album) },
-                    onRemoveCustomArtwork: { libraryStore.removeCustomArtwork(for: album) },
+                    onOpenFocusMode: onOpenFocusMode,
                     onInspectQuality: { qualityInspectionRequest = .forAlbum(album) }
                 )
             }
+        }
+        .transaction { transaction in
+            // Hard cut (0 ms): search, genre filter, sort order, and live window resize never animate grid items.
+            transaction.animation = nil
         }
         .overlay(alignment: .top) {
             Rectangle()
@@ -630,7 +643,9 @@ public struct EditorialLibraryArchiveView: View {
     // MARK: - Archival Footer
 
     private var archiveFooter: some View {
-        HStack(alignment: .center, spacing: EditorialVinylSpacing.gutterMD) {
+        let footerCounts = "\(l10n.albumsPhrase(libraryStore.albums.count)) · \(l10n.artistsPhrase(libraryStore.artistCount))"
+
+        return HStack(alignment: .center, spacing: EditorialVinylSpacing.gutterMD) {
             Text(l10n.archiveFooterTitle)
                 .editorialLabelSM()
                 .foregroundStyle(palette.textMuted)
@@ -639,12 +654,12 @@ public struct EditorialLibraryArchiveView: View {
 
             Spacer(minLength: EditorialVinylSpacing.gutterSM)
 
-            Text(
-                "\(l10n.albumsPhrase(libraryStore.albums.count)) · \(l10n.artistsPhrase(libraryStore.artistCount))"
-            )
-            .editorialLabelSM()
-            .foregroundStyle(palette.textMuted)
-            .lineLimit(1)
+            Text(footerCounts)
+                .editorialLabelSM()
+                .foregroundStyle(palette.textMuted)
+                .monospacedDigit()
+                .editorialNumericTransition(value: footerCounts)
+                .lineLimit(1)
         }
         .padding(.top, EditorialVinylSpacing.gutterMD)
         .overlay(alignment: .top) {
@@ -655,11 +670,281 @@ public struct EditorialLibraryArchiveView: View {
     }
 }
 
-// MARK: - Genre Filter Chip
+// MARK: - Genre Filter Ribbon (Mouse Steppers + Wheel Scroll, Zero matchedGeometryEffect)
+
+private struct GenreScrollMetrics: Equatable {
+    let offsetX: CGFloat
+    let contentWidth: CGFloat
+    let containerWidth: CGFloat
+
+    var maxOffsetX: CGFloat {
+        max(0, contentWidth - containerWidth)
+    }
+
+    var canScrollLeft: Bool {
+        offsetX > 2
+    }
+
+    var canScrollRight: Bool {
+        maxOffsetX > 2 && offsetX < (maxOffsetX - 2)
+    }
+
+    var hasOverflow: Bool {
+        maxOffsetX > 2
+    }
+}
+
+@MainActor
+private struct EditorialGenreRibbonView: View {
+    let allLabel: String
+    let allCount: Int
+    let genres: [String]
+    let selectedGenre: String?
+    let onSelectGenre: (String?) -> Void
+
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.editorialPalette) private var palette
+    @Environment(\.l10n) private var l10n
+
+    @State private var scrollPosition = ScrollPosition(x: 0)
+    @State private var metrics = GenreScrollMetrics(offsetX: 0, contentWidth: 0, containerWidth: 0)
+    @State private var isStripHovered: Bool = false
+
+    private let stepDistance: CGFloat = 220
+
+    var body: some View {
+        HStack(spacing: EditorialVinylSpacing.gutterXS) {
+            if metrics.hasOverflow {
+                ribbonStepperButton(
+                    systemImage: "chevron.left",
+                    isEnabled: metrics.canScrollLeft,
+                    accessibilityLabel: l10n.language == .ru ? "Прокрутить жанры влево" : "Scroll genres left"
+                ) {
+                    stepScroll(by: -stepDistance)
+                }
+            }
+
+            ScrollView(.horizontal, showsIndicators: false) {
+                HStack(spacing: EditorialVinylSpacing.gutterXS) {
+                    EditorialGenreFilterChip(
+                        title: allLabel,
+                        numericValue: allCount,
+                        isSelected: selectedGenre == nil,
+                        action: { onSelectGenre(nil) }
+                    )
+
+                    ForEach(genres, id: \.self) { genre in
+                        let isSelected = selectedGenre.map {
+                            EditorialVinylFormatting.genreDedupKey($0) == EditorialVinylFormatting.genreDedupKey(genre)
+                        } ?? false
+                        EditorialGenreFilterChip(
+                            title: genre,
+                            numericValue: nil,
+                            isSelected: isSelected,
+                            action: { onSelectGenre(isSelected ? nil : genre) }
+                        )
+                    }
+                }
+                .padding(.trailing, metrics.hasOverflow ? 8 : 0)
+            }
+            .scrollPosition($scrollPosition)
+            .onScrollGeometryChange(for: GenreScrollMetrics.self) { geo in
+                GenreScrollMetrics(
+                    offsetX: max(0, geo.contentOffset.x + geo.contentInsets.leading),
+                    contentWidth: geo.contentSize.width,
+                    containerWidth: geo.containerSize.width
+                )
+            } action: { _, newMetrics in
+                if metrics != newMetrics {
+                    metrics = newMetrics
+                }
+            }
+            .overlay(alignment: .trailing) {
+                if metrics.canScrollRight {
+                    LinearGradient(
+                        colors: [palette.canvas.opacity(0), palette.canvas],
+                        startPoint: .leading,
+                        endPoint: .trailing
+                    )
+                    .frame(width: 24)
+                    .allowsHitTesting(false)
+                }
+            }
+            .overlay(alignment: .leading) {
+                if metrics.canScrollLeft {
+                    LinearGradient(
+                        colors: [palette.canvas, palette.canvas.opacity(0)],
+                        startPoint: .leading,
+                        endPoint: .trailing
+                    )
+                    .frame(width: 18)
+                    .allowsHitTesting(false)
+                }
+            }
+            .onHover { hovering in
+                isStripHovered = hovering
+            }
+            .background {
+                // Direct 1:1 mouse-wheel translation into horizontal offset when hovering the genre strip.
+                HorizontalWheelScrollBridge(isActive: isStripHovered && metrics.hasOverflow) { deltaX in
+                    let target = min(max(metrics.offsetX + deltaX, 0), metrics.maxOffsetX)
+                    scrollPosition.scrollTo(x: target)
+                }
+                .frame(width: 0, height: 0)
+            }
+
+            if metrics.hasOverflow {
+                ribbonStepperButton(
+                    systemImage: "chevron.right",
+                    isEnabled: metrics.canScrollRight,
+                    accessibilityLabel: l10n.language == .ru ? "Прокрутить жанры вправо" : "Scroll genres right"
+                ) {
+                    stepScroll(by: stepDistance)
+                }
+            }
+        }
+    }
+
+    private func stepScroll(by delta: CGFloat) {
+        let target = min(max(metrics.offsetX + delta, 0), metrics.maxOffsetX)
+        withAnimation(EditorialVinylMotion.animation(EditorialVinylMotion.stateChange, reduceMotion: reduceMotion)) {
+            scrollPosition.scrollTo(x: target)
+        }
+    }
+
+    private func ribbonStepperButton(
+        systemImage: String,
+        isEnabled: Bool,
+        accessibilityLabel: String,
+        action: @escaping () -> Void
+    ) -> some View {
+        Button(action: action) {
+            Image(systemName: systemImage)
+                .font(.system(size: 10, weight: .semibold))
+                .foregroundStyle(isEnabled ? palette.textPrimary : palette.textMuted)
+                .frame(width: 24, height: 28)
+                .background(palette.canvas)
+                .overlay {
+                    Rectangle()
+                        .strokeBorder(
+                            isEnabled ? palette.borderPrimary : palette.borderHairline,
+                            lineWidth: EditorialVinylSpacing.borderSecondary
+                        )
+                }
+                .contentShape(Rectangle())
+        }
+        .buttonStyle(EditorialTactileButtonStyle())
+        .disabled(!isEnabled)
+        .opacity(isEnabled ? 1.0 : 0.35)
+        .hushPointerCursor(isEnabled)
+        .accessibilityLabel(accessibilityLabel)
+    }
+}
+
+/// Captures non-trackpad vertical mouse-wheel scrolling while hovered over the horizontal genre strip
+/// and converts it 1:1 into horizontal scroll deltas without interfering with native trackpad swipes.
+private struct HorizontalWheelScrollBridge: NSViewRepresentable {
+    let isActive: Bool
+    let onHorizontalDelta: (CGFloat) -> Void
+
+    func makeCoordinator() -> Coordinator {
+        Coordinator(isActive: isActive, onHorizontalDelta: onHorizontalDelta)
+    }
+
+    func makeNSView(context: Context) -> NSView {
+        let view = NSView(frame: .zero)
+        context.coordinator.install(attachedTo: view)
+        return view
+    }
+
+    func updateNSView(_ nsView: NSView, context: Context) {
+        context.coordinator.isActive = isActive
+        context.coordinator.onHorizontalDelta = onHorizontalDelta
+        context.coordinator.attachedView = nsView
+    }
+
+    static func dismantleNSView(_ nsView: NSView, coordinator: Coordinator) {
+        coordinator.remove()
+    }
+
+    @MainActor
+    final class Coordinator {
+        var isActive: Bool
+        var onHorizontalDelta: (CGFloat) -> Void
+        weak var attachedView: NSView?
+
+        private final class MonitorBox: @unchecked Sendable {
+            var token: Any?
+        }
+
+        private let box = MonitorBox()
+
+        init(isActive: Bool, onHorizontalDelta: @escaping (CGFloat) -> Void) {
+            self.isActive = isActive
+            self.onHorizontalDelta = onHorizontalDelta
+        }
+
+        deinit {
+            let box = self.box
+            if box.token != nil {
+                if Thread.isMainThread {
+                    MainActor.assumeIsolated {
+                        if let token = box.token {
+                            NSEvent.removeMonitor(token)
+                            box.token = nil
+                        }
+                    }
+                } else {
+                    Task { @MainActor in
+                        if let token = box.token {
+                            NSEvent.removeMonitor(token)
+                            box.token = nil
+                        }
+                    }
+                }
+            }
+        }
+
+        func install(attachedTo view: NSView) {
+            attachedView = view
+            guard box.token == nil else { return }
+            box.token = NSEvent.addLocalMonitorForEvents(matching: .scrollWheel) { [weak self] event in
+                let eventWindowNumber = event.windowNumber
+                let hasPrecise = event.hasPreciseScrollingDeltas
+                let deltaX = event.scrollingDeltaX
+                let deltaY = event.scrollingDeltaY
+                let consumed = MainActor.assumeIsolated { () -> Bool in
+                    guard let self, self.isActive else { return false }
+                    if let win = self.attachedView?.window, win.windowNumber != eventWindowNumber {
+                        return false
+                    }
+                    // Translate standard mouse-wheel vertical clicks into direct horizontal scroll;
+                    // let trackpad precise horizontal swipes pass natively to ScrollView.
+                    guard !hasPrecise, abs(deltaY) > abs(deltaX), deltaY != 0 else {
+                        return false
+                    }
+                    self.onHorizontalDelta(-deltaY * 14)
+                    return true
+                }
+                return consumed ? nil : event
+            }
+        }
+
+        func remove() {
+            if let token = box.token {
+                NSEvent.removeMonitor(token)
+                box.token = nil
+            }
+        }
+    }
+}
+
+// MARK: - Genre Filter Chip (Zero matchedGeometryEffect, Crisp Inversion)
 
 @MainActor
 private struct EditorialGenreFilterChip: View {
     let title: String
+    let numericValue: Int?
     let isSelected: Bool
     let action: () -> Void
 
@@ -669,41 +954,101 @@ private struct EditorialGenreFilterChip: View {
 
     var body: some View {
         Button(action: action) {
-            Text(title)
-                .editorialLabelSM()
-                .foregroundStyle(isSelected ? palette.controlOnFill : palette.textPrimary)
-                .lineLimit(1)
-                .padding(.horizontal, EditorialVinylSpacing.gutterMD)
-                .frame(height: 28)
-                .background(isSelected ? palette.controlFill : palette.canvas)
-                .overlay {
-                    Rectangle()
-                        .strokeBorder(
-                            (isSelected || isHovered)
-                                ? palette.borderPrimary
-                                : palette.borderHairline,
-                            lineWidth: EditorialVinylSpacing.borderSecondary
-                        )
+            Group {
+                if let numericValue {
+                    Text(title)
+                        .editorialLabelSM()
+                        .monospacedDigit()
+                        .editorialNumericTransition(value: numericValue)
+                } else {
+                    Text(title)
+                        .editorialLabelSM()
                 }
-                .contentShape(Rectangle())
+            }
+            .foregroundStyle(isSelected ? palette.controlOnFill : palette.textPrimary)
+            .lineLimit(1)
+            .padding(.horizontal, EditorialVinylSpacing.gutterMD)
+            .frame(height: 28)
+            .background(isSelected ? palette.controlFill : (isHovered ? palette.surfaceDim : palette.canvas))
+            .overlay {
+                Rectangle()
+                    .strokeBorder(
+                        (isSelected || isHovered)
+                            ? palette.borderPrimary
+                            : palette.borderHairline,
+                        lineWidth: EditorialVinylSpacing.borderSecondary
+                    )
+            }
+            .contentShape(Rectangle())
         }
-        .buttonStyle(EditorialTactileButtonStyle(pressedScale: 0.97))
+        .buttonStyle(EditorialTactileButtonStyle())
         .hushPointerCursor()
         .onHover { hovering in
-            withAnimation(EditorialVinylMotion.animation(EditorialVinylMotion.stateChange, reduceMotion: reduceMotion)) {
+            withAnimation(EditorialVinylMotion.hoverAnimation(isHovered: hovering, reduceMotion: reduceMotion)) {
                 isHovered = hovering
             }
         }
+        .accessibilityLabel(title)
+        .accessibilityAddTraits(isSelected ? .isSelected : [])
     }
 }
 
-// MARK: - Sleeve Card (Strict Semantics & Zero Mid-Card Gaps)
+// MARK: - Isolated Card Cell Wrapper (Fine-Grained @Observable)
+
+/// Leaf wrapper observing `playerStore` per card so playback toggles never invalidate `LazyVGrid`.
+@MainActor
+private struct EditorialSleeveCardCell: View {
+    let album: Album
+    let libraryStore: LibraryStore
+    let playerStore: PlayerStore
+    let onSelect: () -> Void
+    let onOpenFocusMode: () -> Void
+    let onInspectQuality: () -> Void
+
+    var body: some View {
+        let isCurrentAlbum = playerStore.currentTrack?.albumID == album.id
+        let isPlayingThisAlbum = isCurrentAlbum && playerStore.isPlaying
+
+        EditorialSleeveCard(
+            album: album,
+            artworkCache: libraryStore.artworkCache,
+            isCurrentAlbum: isCurrentAlbum,
+            isPlayingThisAlbum: isPlayingThisAlbum,
+            hasCustomArtwork: libraryStore.hasCustomArtwork(forAlbumID: album.id),
+            onSelect: onSelect,
+            onCueOrToggle: {
+                if isCurrentAlbum {
+                    playerStore.togglePlayPause()
+                } else {
+                    playerStore.playAlbum(album)
+                }
+            },
+            onPlayAlbum: { playerStore.playAlbum(album) },
+            onShuffleAlbum: { playerStore.playAlbum(album, shuffled: true) },
+            onAddToQueue: {
+                for track in album.tracks {
+                    playerStore.queueStore.addToQueue(track)
+                }
+            },
+            onOpenFocusMode: {
+                if !isCurrentAlbum {
+                    playerStore.playAlbum(album)
+                }
+                onOpenFocusMode()
+            },
+            onChooseCustomArtwork: { libraryStore.chooseCustomArtwork(for: album) },
+            onRemoveCustomArtwork: { libraryStore.removeCustomArtwork(for: album) },
+            onInspectQuality: onInspectQuality
+        )
+    }
+}
+
+// MARK: - Sleeve Card (Zero Cover Scale, Quiet Hover Trigger, Explicit "—" Year)
 
 @MainActor
 private struct EditorialSleeveCard: View {
     let album: Album
     let artworkCache: ArtworkCache
-    let artworkNamespace: Namespace.ID
     let isCurrentAlbum: Bool
     let isPlayingThisAlbum: Bool
     let hasCustomArtwork: Bool
@@ -740,42 +1085,78 @@ private struct EditorialSleeveCard: View {
             : palette.canvas
     }
 
+    private var cueActionLabel: String {
+        if isPlayingThisAlbum {
+            return l10n.actionPause
+        } else if isCurrentAlbum {
+            return l10n.actionResume
+        } else {
+            return l10n.actionCue
+        }
+    }
+
+    private var cueActionIcon: String {
+        isPlayingThisAlbum ? "pause.fill" : "play.fill"
+    }
+
     var body: some View {
+        let showsOverlayTrigger = isCardHovered || isCurrentAlbum
+
         VStack(alignment: .leading, spacing: 0) {
-            // Top bar: Release year once (borderless monospace) + vermilion marker when active
+            // Top bar: Release year (or explicit "—" placeholder so row rhythm never collapses) + active marker
             HStack(alignment: .center, spacing: EditorialVinylSpacing.gutterSM) {
                 if isCurrentAlbum {
                     EditorialVermilionMarker(isPlaying: isPlayingThisAlbum, size: 8)
                 }
 
-                if let year = album.year {
-                    Text(String(year))
-                        .editorialLabelSM()
-                        .foregroundStyle(isCurrentAlbum ? palette.textPrimary : palette.textMuted)
-                        .monospacedDigit()
-                        .lineLimit(1)
-                } else {
-                    Text(" ")
-                        .editorialLabelSM()
-                }
+                Text(album.year.map(String.init) ?? "—")
+                    .editorialLabelSM()
+                    .foregroundStyle(isCurrentAlbum ? palette.textPrimary : palette.textMuted)
+                    .monospacedDigit()
+                    .lineLimit(1)
+                    .accessibilityLabel(
+                        album.year.map(String.init) ?? (l10n.language == .ru ? "Год неизвестен" : "Year unknown")
+                    )
 
                 Spacer(minLength: 0)
             }
+            .frame(height: 16)
             .padding(.bottom, EditorialVinylSpacing.gutterSM + 4)
 
-            // Full-bleed sharp 0px square artwork
-            Button(action: onSelect) {
-                EditorialArtworkFrame(
-                    artworkKey: album.artworkKey,
-                    artworkCache: artworkCache,
-                    pixelSize: 512,
-                    fillSpace: false
-                )
-                .matchedGeometryEffect(id: "album-\(album.id)", in: artworkNamespace, isSource: true)
+            // Full-bleed sharp 0px square artwork — zero scaleEffect, compact hover/active play overlay
+            ZStack(alignment: .bottomTrailing) {
+                Button(action: onSelect) {
+                    EditorialArtworkFrame(
+                        artworkKey: album.artworkKey,
+                        artworkCache: artworkCache,
+                        pixelSize: 512,
+                        fillSpace: false
+                    )
+                    .overlay {
+                        Rectangle()
+                            .strokeBorder(
+                                (isCardHovered || isCurrentAlbum) ? palette.borderPrimary : Color.clear,
+                                lineWidth: EditorialVinylSpacing.borderSecondary
+                            )
+                    }
+                }
+                .buttonStyle(.plain)
+                .hushPointerCursor()
+                .help("Open \(album.title)")
+                .accessibilityLabel("\(album.title), \(album.artist)")
+
+                coverPlayOverlay
+                    .padding(EditorialVinylSpacing.gutterSM)
+                    .opacity(showsOverlayTrigger ? 1.0 : 0.0)
+                    .allowsHitTesting(showsOverlayTrigger)
+                    .animation(
+                        EditorialVinylMotion.hoverAnimation(
+                            isHovered: showsOverlayTrigger,
+                            reduceMotion: reduceMotion
+                        ),
+                        value: showsOverlayTrigger
+                    )
             }
-            .buttonStyle(EditorialTactileButtonStyle(pressedScale: 0.985))
-            .hushPointerCursor()
-            .help("Open \(album.title)")
 
             Rectangle()
                 .fill(palette.borderHairline)
@@ -803,19 +1184,26 @@ private struct EditorialSleeveCard: View {
 
             Spacer(minLength: EditorialVinylSpacing.gutterSM)
 
-            // Bottom footer row pushed cleanly to the card floor
+            // Quiet fixed-height bottom footer (repeated bordered buttons removed to eliminate grid noise)
             HStack(alignment: .center, spacing: EditorialVinylSpacing.gutterSM) {
                 Text(trackCountMeta)
                     .editorialLabelSM()
                     .foregroundStyle(palette.textMuted)
+                    .monospacedDigit()
                     .lineLimit(1)
                     .fixedSize(horizontal: true, vertical: false)
 
                 Spacer(minLength: EditorialVinylSpacing.gutterXS)
 
-                cueButton
-                    .fixedSize(horizontal: true, vertical: false)
+                if isCurrentAlbum {
+                    Text(isPlayingThisAlbum ? l10n.statusPlaying : l10n.statusPaused)
+                        .font(EditorialVinylFont.labelSM(size: 9))
+                        .tracking(0.6)
+                        .foregroundStyle(isPlayingThisAlbum ? palette.vermilion : palette.textMuted)
+                        .lineLimit(1)
+                }
             }
+            .frame(height: 18)
             .padding(.top, EditorialVinylSpacing.gutterSM)
         }
         .padding(EditorialVinylSpacing.gutterLG)
@@ -834,11 +1222,16 @@ private struct EditorialSleeveCard: View {
                 .frame(height: EditorialVinylSpacing.borderSecondary)
         }
         .onHover { hovering in
-            isCardHovered = hovering
+            withAnimation(EditorialVinylMotion.hoverAnimation(isHovered: hovering, reduceMotion: reduceMotion)) {
+                isCardHovered = hovering
+            }
+        }
+        .accessibilityAction(named: Text("\(cueActionLabel) \(album.title)")) {
+            onCueOrToggle()
         }
         .contextMenu {
+            Button(isPlayingThisAlbum ? l10n.actionPause : (isCurrentAlbum ? l10n.actionResume : l10n.menuPlayAlbum), action: onCueOrToggle)
             Button(l10n.menuOpenAlbum, action: onSelect)
-            Button(l10n.menuPlayAlbum, action: onPlayAlbum)
             Button(l10n.menuShuffleAlbum, action: onShuffleAlbum)
             Button(l10n.menuAddToQueue, action: onAddToQueue)
             Button(l10n.menuOpenNowPlaying, action: onOpenFocusMode)
@@ -852,46 +1245,35 @@ private struct EditorialSleeveCard: View {
         }
     }
 
-    /// Calm action semantics: `PAUSE` when playing, `RESUME` when paused, `CUE` when inactive.
-    private var cueButton: some View {
-        let label: String
-        let icon: String
-        if isPlayingThisAlbum {
-            label = l10n.actionPause
-            icon = "pause.fill"
-        } else if isCurrentAlbum {
-            label = l10n.actionResume
-            icon = "play.fill"
-        } else {
-            label = l10n.actionCue
-            icon = "play.fill"
-        }
-
-        let isFilled = isCueHovered
+    private var coverPlayOverlay: some View {
+        let isInverted = isCueHovered || isPlayingThisAlbum
 
         return Button(action: onCueOrToggle) {
             HStack(spacing: 4) {
-                Image(systemName: icon)
-                    .font(.system(size: 10, weight: .medium))
-                Text(label)
-                    .editorialLabelSM()
+                Image(systemName: cueActionIcon)
+                    .font(.system(size: 10, weight: .semibold))
+                    .editorialSymbolReplace(reduceMotion: reduceMotion)
+                Text(cueActionLabel)
+                    .font(EditorialVinylFont.labelSM(size: 10))
                     .lineLimit(1)
             }
-            .foregroundStyle(isFilled ? palette.controlOnFill : palette.textPrimary)
+            .foregroundStyle(isInverted ? palette.controlOnFill : palette.textPrimary)
             .padding(.horizontal, EditorialVinylSpacing.gutterSM + 2)
-            .frame(height: 26)
-            .background(isFilled ? palette.controlFill : Color.clear)
+            .frame(height: 28)
+            .background(isInverted ? palette.controlFill : palette.surfaceElevated)
             .overlay {
                 Rectangle()
                     .strokeBorder(palette.borderPrimary, lineWidth: EditorialVinylSpacing.borderSecondary)
             }
             .contentShape(Rectangle())
         }
-        .buttonStyle(EditorialTactileButtonStyle(pressedScale: 0.96))
+        .buttonStyle(EditorialTactileButtonStyle())
         .hushPointerCursor()
         .onHover { hovering in
-            isCueHovered = hovering
+            withAnimation(EditorialVinylMotion.hoverAnimation(isHovered: hovering, reduceMotion: reduceMotion)) {
+                isCueHovered = hovering
+            }
         }
-        .accessibilityLabel("\(label) \(album.title)")
+        .accessibilityLabel("\(cueActionLabel) \(album.title)")
     }
 }
