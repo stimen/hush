@@ -15,6 +15,7 @@ public struct EditorialGlobalPlayerBar: View {
     public let libraryStore: LibraryStore
     public let activeScreen: EditorialVinylScreen
     public let onOpenFocusMode: () -> Void
+    public let onOpenCoverInspect: () -> Void
     public let onOpenSleeve: (String) -> Void
     public let onToggleQueue: () -> Void
 
@@ -25,6 +26,7 @@ public struct EditorialGlobalPlayerBar: View {
         libraryStore: LibraryStore,
         activeScreen: EditorialVinylScreen,
         onOpenFocusMode: @escaping () -> Void,
+        onOpenCoverInspect: @escaping () -> Void,
         onOpenSleeve: @escaping (String) -> Void,
         onToggleQueue: @escaping () -> Void
     ) {
@@ -32,6 +34,7 @@ public struct EditorialGlobalPlayerBar: View {
         self.libraryStore = libraryStore
         self.activeScreen = activeScreen
         self.onOpenFocusMode = onOpenFocusMode
+        self.onOpenCoverInspect = onOpenCoverInspect
         self.onOpenSleeve = onOpenSleeve
         self.onToggleQueue = onToggleQueue
     }
@@ -49,6 +52,7 @@ public struct EditorialGlobalPlayerBar: View {
                         playerStore: playerStore,
                         libraryStore: libraryStore,
                         onOpenFocusMode: onOpenFocusMode,
+                        onOpenCoverInspect: onOpenCoverInspect,
                         onOpenSleeve: onOpenSleeve
                     )
                     .frame(minWidth: 150, maxWidth: .infinity, alignment: .leading)
@@ -106,19 +110,19 @@ private struct EditorialBarTrackIdentity: View {
     let playerStore: PlayerStore
     let libraryStore: LibraryStore
     let onOpenFocusMode: () -> Void
+    let onOpenCoverInspect: () -> Void
     let onOpenSleeve: (String) -> Void
 
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.editorialPalette) private var palette
     @Environment(\.l10n) private var l10n
     @State private var isMetaHovered: Bool = false
+    @State private var isCoverHovered: Bool = false
 
     var body: some View {
         if let track = playerStore.currentTrack {
-            Button {
-                onOpenFocusMode()
-            } label: {
-                HStack(spacing: EditorialVinylSpacing.gutterMD) {
+            HStack(spacing: EditorialVinylSpacing.gutterMD) {
+                Button(action: onOpenCoverInspect) {
                     EditorialArtworkFrame(
                         artworkKey: track.artworkKey,
                         artworkCache: libraryStore.artworkCache,
@@ -130,7 +134,20 @@ private struct EditorialBarTrackIdentity: View {
                         Rectangle()
                             .strokeBorder(palette.borderPrimary, lineWidth: EditorialVinylSpacing.borderSecondary)
                     }
+                    .background(isCoverHovered ? palette.surfaceDim : Color.clear)
+                    .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .hushPointerCursor()
+                .onHover { hovering in
+                    withAnimation(EditorialVinylMotion.hoverAnimation(isHovered: hovering, reduceMotion: reduceMotion)) {
+                        isCoverHovered = hovering
+                    }
+                }
+                .help(l10n.helpOpenCoverInspect)
+                .accessibilityLabel("\(l10n.menuOpenCover): \(track.albumTitle)")
 
+                Button(action: onOpenFocusMode) {
                     VStack(alignment: .leading, spacing: 2) {
                         HStack(spacing: EditorialVinylSpacing.gutterXS) {
                             EditorialVermilionMarker(isPlaying: playerStore.isPlaying, size: 6)
@@ -150,23 +167,24 @@ private struct EditorialBarTrackIdentity: View {
                     }
                     .id(track.id)
                     .transition(EditorialVinylMotion.trackChangeTransition(reduceMotion: reduceMotion))
+                    .contentShape(Rectangle())
                 }
-                .contentShape(Rectangle())
-            }
-            .buttonStyle(.plain)
-            .hushPointerCursor()
-            .onHover { hovering in
-                withAnimation(EditorialVinylMotion.hoverAnimation(isHovered: hovering, reduceMotion: reduceMotion)) {
-                    isMetaHovered = hovering
+                .buttonStyle(.plain)
+                .hushPointerCursor()
+                .onHover { hovering in
+                    withAnimation(EditorialVinylMotion.hoverAnimation(isHovered: hovering, reduceMotion: reduceMotion)) {
+                        isMetaHovered = hovering
+                    }
                 }
+                .help("Open Now Playing: \(track.title) — \(track.artist)")
+                .accessibilityLabel("\(track.title), \(track.artist), \(track.albumTitle)")
             }
             .animation(
                 EditorialVinylMotion.animation(EditorialVinylMotion.stateChange, reduceMotion: reduceMotion),
                 value: track.id
             )
-            .help("Open Now Playing: \(track.title) — \(track.artist)")
-            .accessibilityLabel("\(track.title), \(track.artist), \(track.albumTitle)")
             .contextMenu {
+                Button(l10n.menuOpenCover, action: onOpenCoverInspect)
                 Button(l10n.menuOpenNowPlaying, action: onOpenFocusMode)
                 Button(l10n.menuOpenAlbum) {
                     onOpenSleeve(track.albumID)

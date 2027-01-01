@@ -21,6 +21,7 @@ public struct EditorialVinylShellView: View {
     @Namespace private var artworkNamespace
 
     @State private var activeScreen: EditorialVinylScreen = .archive
+    @State private var isCoverInspectPresented: Bool = false
 
     public init(
         libraryStore: LibraryStore,
@@ -130,6 +131,22 @@ public struct EditorialVinylShellView: View {
                         .frame(maxWidth: .infinity, maxHeight: .infinity)
                         .id(activeScreen)
 
+                    if isCoverInspectPresented {
+                        EditorialCoverInspectView(
+                            playerStore: playerStore,
+                            libraryStore: libraryStore,
+                            onClose: {
+                                dismissCoverInspect()
+                            },
+                            onOpenArchive: {
+                                dismissCoverInspect()
+                                navigate(to: .archive)
+                            }
+                        )
+                        .frame(maxWidth: .infinity, maxHeight: .infinity)
+                        .zIndex(5)
+                    }
+
                     EditorialNoticeOverlayHost(playerStore: playerStore)
                         .padding(.horizontal, EditorialVinylSpacing.pageMargin)
                         .padding(.bottom, EditorialVinylSpacing.gutterMD)
@@ -148,6 +165,9 @@ public struct EditorialVinylShellView: View {
                     activeScreen: activeScreen,
                     onOpenFocusMode: {
                         navigate(to: .focus)
+                    },
+                    onOpenCoverInspect: {
+                        toggleCoverInspect()
                     },
                     onOpenSleeve: { albumID in
                         if let album = libraryStore.album(forID: albumID) {
@@ -222,7 +242,7 @@ public struct EditorialVinylShellView: View {
 
             TrackpadBackGestureMonitor(
                 canGoBack: {
-                    activeScreen != .archive
+                    isCoverInspectPresented || activeScreen != .archive
                 },
                 onBack: {
                     handleBackAction()
@@ -243,6 +263,9 @@ public struct EditorialVinylShellView: View {
             lyricsStore.handleTrackChange(playerStore.currentTrack)
             if activeScreen == .lyrics {
                 lyricsStore.loadLyricsIfNeeded(for: playerStore.currentTrack)
+            }
+            if playerStore.currentTrack == nil {
+                dismissCoverInspect()
             }
         }
         .onChange(of: libraryStore.artworkCache.revision(forKey: playerStore.currentTrack?.artworkKey ?? "")) { _, _ in
@@ -368,6 +391,9 @@ public struct EditorialVinylShellView: View {
                 },
                 onOpenQueue: {
                     navigate(to: .queue)
+                },
+                onOpenCoverInspect: {
+                    presentCoverInspect()
                 }
             )
 
@@ -423,6 +449,7 @@ public struct EditorialVinylShellView: View {
     }
 
     private func navigate(to target: EditorialVinylScreen) {
+        dismissCoverInspect()
         guard activeScreen != target else { return }
         if target == .lyrics, let track = playerStore.currentTrack {
             lyricsStore.loadLyricsIfNeeded(for: track)
@@ -435,7 +462,37 @@ public struct EditorialVinylShellView: View {
         }
     }
 
+    private func presentCoverInspect() {
+        guard playerStore.currentTrack != nil else { return }
+        var transaction = Transaction(animation: nil)
+        transaction.disablesAnimations = true
+        withTransaction(transaction) {
+            isCoverInspectPresented = true
+        }
+    }
+
+    private func dismissCoverInspect() {
+        guard isCoverInspectPresented else { return }
+        var transaction = Transaction(animation: nil)
+        transaction.disablesAnimations = true
+        withTransaction(transaction) {
+            isCoverInspectPresented = false
+        }
+    }
+
+    private func toggleCoverInspect() {
+        if isCoverInspectPresented {
+            dismissCoverInspect()
+        } else {
+            presentCoverInspect()
+        }
+    }
+
     private func handleBackAction() {
+        if isCoverInspectPresented {
+            dismissCoverInspect()
+            return
+        }
         switch activeScreen {
         case .lyrics:
             navigate(to: .focus)

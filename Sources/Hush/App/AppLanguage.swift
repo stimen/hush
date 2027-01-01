@@ -177,6 +177,7 @@ public struct HushStrings: Equatable, Sendable {
     public var navArchive: String { isRU ? "АРХИВ" : "ARCHIVE" }
     public var navAlbum: String { isRU ? "АЛЬБОМ" : "ALBUM" }
     public var navNowPlaying: String { isRU ? "ПЛЕЕР" : "NOW PLAYING" }
+    public var navCover: String { isRU ? "ОБЛОЖКА" : "COVER" }
     public var navLyrics: String { isRU ? "ТЕКСТ" : "LYRICS" }
     public var navQueue: String { isRU ? "ОЧЕРЕДЬ" : "QUEUE" }
     public var navSoulseek: String { "SOULSEEK" }
@@ -228,6 +229,14 @@ public struct HushStrings: Equatable, Sendable {
     public var menuShuffleAlbum: String { isRU ? "Перемешать альбом" : "Shuffle Album" }
     public var menuAddToQueue: String { isRU ? "Добавить в очередь" : "Add to Queue" }
     public var menuOpenNowPlaying: String { isRU ? "Открыть плеер" : "Open Now Playing" }
+    public var menuOpenCover: String { isRU ? "Открыть обложку" : "Open Cover" }
+    public var helpOpenCoverInspect: String { isRU ? "Открыть обложку в полном качестве" : "Open full-quality cover" }
+    public var helpCloseCoverInspect: String { isRU ? "Закрыть обложку" : "Close cover" }
+    public var coverInspectStandbyMessage: String {
+        isRU
+            ? "Включите трек, чтобы открыть обложку альбома."
+            : "Play a track to inspect the album cover."
+    }
     public var menuChooseCustomArtwork: String { isRU ? "Выбрать свою обложку…" : "Choose Custom Artwork…" }
     public var menuRemoveCustomArtwork: String { isRU ? "Удалить свою обложку" : "Remove Custom Artwork" }
     public var menuPlayTrack: String { isRU ? "Включить трек" : "Play Track" }

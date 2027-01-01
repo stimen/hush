@@ -29,6 +29,9 @@ public final class ArtworkCache {
     @ObservationIgnored private let decodeLimiter = ArtworkDecodeLimiter(maxConcurrent: 6)
 
     private static let standardPixelSizes: [Int] = [44, 120, 128, 240, 440, 512, 960]
+    /// Safety cap for original-artwork decode on the cover inspect screen.
+    public static let originalPixelSizeCap: Int = 4096
+    private static let originalCacheToken = "original"
 
     public init(diskDirectoryURL: URL? = nil) {
         if let diskDirectoryURL {
@@ -89,6 +92,7 @@ public final class ArtworkCache {
             let diskURL = cachedDiskURL(forKey: key, pixelSize: size)
             try? FileManager.default.removeItem(at: diskURL)
         }
+        memoryCache.removeObject(forKey: Self.originalMemoryKey(forKey: key))
 
         if let source {
             sourcesByKey[key] = source
@@ -179,10 +183,81 @@ public final class ArtworkCache {
         return (nsImage, false)
     }
 
+    /// Synchronous RAM lookup for the original (uncropped, uncapped-to-960) cover.
+    public func cachedOriginalImage(forKey key: String) -> NSImage? {
+        memoryCache.object(forKey: Self.originalMemoryKey(forKey: key))
+    }
+
+    /// Pixel dimensions of a cached original cover, if present in RAM.
+    public func cachedOriginalPixelSize(forKey key: String) -> (width: Int, height: Int)? {
+        guard let image = cachedOriginalImage(forKey: key) else { return nil }
+        return Self.pixelSize(of: image)
+    }
+
+    /// Loads the source cover at native resolution (capped at `originalPixelSizeCap`).
+    /// Originals stay in RAM only and are never written to the recompressed disk thumbnail cache.
+    public func loadOriginalImage(forKey key: String) async -> (image: NSImage?, pixelWidth: Int, pixelHeight: Int, wasFromMemory: Bool) {
+        let cacheKey = Self.originalMemoryKey(forKey: key)
+        let cacheKeyString = cacheKey as String
+
+        if let memImage = memoryCache.object(forKey: cacheKey) {
+            let size = Self.pixelSize(of: memImage)
+            return (memImage, size.width, size.height, true)
+        }
+
+        if let existingTask = inFlightLoads[cacheKeyString] {
+            let cgImage = await existingTask.value
+            if let cgImage {
+                let nsImage = Self.makeNSImage(from: cgImage)
+                memoryCache.setObject(nsImage, forKey: cacheKey, cost: Self.estimatedCost(for: cgImage))
+                return (nsImage, cgImage.width, cgImage.height, false)
+            }
+            return (nil, 0, 0, false)
+        }
+
+        let source = sourcesByKey[key]
+        let limiter = self.decodeLimiter
+
+        let task = Task.detached(priority: .userInitiated) { () -> CGImage? in
+            await limiter.acquire()
+            defer { Task { await limiter.release() } }
+            guard !Task.isCancelled else { return nil }
+            return await Self.decodeOriginalArtwork(source: source)
+        }
+        inFlightLoads[cacheKeyString] = task
+
+        let cgImage = await task.value
+        inFlightLoads[cacheKeyString] = nil
+
+        guard !Task.isCancelled, let cgImage else {
+            return (nil, 0, 0, false)
+        }
+
+        if let memImage = memoryCache.object(forKey: cacheKey) {
+            let size = Self.pixelSize(of: memImage)
+            return (memImage, size.width, size.height, false)
+        }
+
+        let nsImage = Self.makeNSImage(from: cgImage)
+        memoryCache.setObject(nsImage, forKey: cacheKey, cost: Self.estimatedCost(for: cgImage))
+        return (nsImage, cgImage.width, cgImage.height, false)
+    }
+
     // MARK: - Helpers
 
     private static func memoryKey(forKey key: String, pixelSize: Int) -> NSString {
         "\(key)_\(pixelSize)" as NSString
+    }
+
+    private static func originalMemoryKey(forKey key: String) -> NSString {
+        "\(key)_\(originalCacheToken)" as NSString
+    }
+
+    private static func pixelSize(of image: NSImage) -> (width: Int, height: Int) {
+        if let cgImage = image.cgImage(forProposedRect: nil, context: nil, hints: nil) {
+            return (cgImage.width, cgImage.height)
+        }
+        return (Int(image.size.width.rounded()), Int(image.size.height.rounded()))
     }
 
     private static func makeNSImage(from cgImage: CGImage) -> NSImage {
@@ -244,6 +319,28 @@ public final class ArtworkCache {
         // 4. Persist thumbnail to disk cache.
         saveThumbnailToDisk(thumbnail, at: diskURL)
         return thumbnail
+    }
+
+    private static func decodeOriginalArtwork(source: ArtworkSource?) async -> CGImage? {
+        if Task.isCancelled { return nil }
+        guard let source else { return nil }
+        guard let rawData = await loadRawArtworkData(from: source), !rawData.isEmpty else {
+            return nil
+        }
+        if Task.isCancelled { return nil }
+
+        guard let imageSource = CGImageSourceCreateWithData(rawData as CFData, nil) else {
+            return nil
+        }
+        let properties = CGImageSourceCopyPropertiesAtIndex(imageSource, 0, nil) as? [CFString: Any]
+        let width = properties?[kCGImagePropertyPixelWidth] as? Int ?? 0
+        let height = properties?[kCGImagePropertyPixelHeight] as? Int ?? 0
+        let maxSide = max(width, height)
+
+        if maxSide > originalPixelSizeCap {
+            return createThumbnail(from: rawData, maxPixelSize: originalPixelSizeCap)
+        }
+        return decodeFullImage(from: rawData)
     }
 
     private static func loadRawArtworkData(from source: ArtworkSource) async -> Data? {

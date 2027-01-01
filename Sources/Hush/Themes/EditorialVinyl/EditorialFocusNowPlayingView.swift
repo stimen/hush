@@ -15,6 +15,7 @@ public struct EditorialFocusNowPlayingView: View {
     public let onOpenSleeve: (String) -> Void
     public let onOpenLyrics: () -> Void
     public let onOpenQueue: () -> Void
+    public let onOpenCoverInspect: () -> Void
 
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.editorialPalette) private var palette
@@ -29,7 +30,8 @@ public struct EditorialFocusNowPlayingView: View {
         onOpenArchive: @escaping () -> Void,
         onOpenSleeve: @escaping (String) -> Void,
         onOpenLyrics: @escaping () -> Void,
-        onOpenQueue: @escaping () -> Void
+        onOpenQueue: @escaping () -> Void,
+        onOpenCoverInspect: @escaping () -> Void = {}
     ) {
         self.playerStore = playerStore
         self.libraryStore = libraryStore
@@ -39,6 +41,7 @@ public struct EditorialFocusNowPlayingView: View {
         self.onOpenSleeve = onOpenSleeve
         self.onOpenLyrics = onOpenLyrics
         self.onOpenQueue = onOpenQueue
+        self.onOpenCoverInspect = onOpenCoverInspect
     }
 
     public var body: some View {
@@ -190,23 +193,29 @@ public struct EditorialFocusNowPlayingView: View {
         ZStack {
             palette.artworkStage
 
-            EditorialArtworkFrame(
-                artworkKey: track.artworkKey,
-                artworkCache: libraryStore.artworkCache,
-                pixelSize: 960,
-                fillSpace: false,
-                imageContentMode: .fit
-            )
-            .aspectRatio(1, contentMode: .fit)
-            .frame(width: artworkSize, height: artworkSize)
-            .overlay {
-                Rectangle()
-                    .strokeBorder(palette.borderPrimary, lineWidth: EditorialVinylSpacing.borderSecondary)
+            Button(action: onOpenCoverInspect) {
+                EditorialArtworkFrame(
+                    artworkKey: track.artworkKey,
+                    artworkCache: libraryStore.artworkCache,
+                    pixelSize: 960,
+                    fillSpace: false,
+                    imageContentMode: .fit
+                )
+                .aspectRatio(1, contentMode: .fit)
+                .frame(width: artworkSize, height: artworkSize)
+                .overlay {
+                    Rectangle()
+                        .strokeBorder(palette.borderPrimary, lineWidth: EditorialVinylSpacing.borderSecondary)
+                }
+                .contentShape(Rectangle())
             }
+            .buttonStyle(.plain)
+            .hushPointerCursor()
+            .help(l10n.helpOpenCoverInspect)
             .padding(16)
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
-        .accessibilityLabel("Album cover for \(track.albumTitle) by \(track.artist)")
+        .accessibilityLabel("\(l10n.menuOpenCover): \(track.albumTitle)")
     }
 
     // MARK: - Left Metadata Column

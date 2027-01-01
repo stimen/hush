@@ -4,8 +4,9 @@ set -euo pipefail
 ROOT_DIR="$(cd "$(dirname "$0")/.." && pwd)"
 cd "$ROOT_DIR"
 
-APP_NAME="Hush"
-BUNDLE_ID="com.hush.player"
+APP_NAME="${HUSH_APP_NAME:-Hush}"
+BUNDLE_ID="${HUSH_BUNDLE_ID:-com.hush.player}"
+EXECUTABLE_NAME="Hush"
 VERSION="0.1.0"
 BUILD_NUMBER="1"
 
@@ -43,7 +44,7 @@ iconutil -c icns "$ICONSET_DIR" -o "$ICNS_PATH"
 echo "==> 2/4 Building Release binary (swift build -c release)..."
 swift build -c release
 RELEASE_BIN_DIR="$(swift build -c release --show-bin-path)"
-RELEASE_BIN="${RELEASE_BIN_DIR}/${APP_NAME}"
+RELEASE_BIN="${RELEASE_BIN_DIR}/${EXECUTABLE_NAME}"
 if [[ ! -f "$RELEASE_BIN" ]]; then
   echo "Error: Release binary not found at $RELEASE_BIN" >&2
   exit 1
@@ -53,8 +54,8 @@ echo "==> 3/4 Assembling ${APP_BUNDLE}..."
 rm -rf "$APP_BUNDLE"
 mkdir -p "$APP_BUNDLE/Contents/MacOS" "$APP_BUNDLE/Contents/Resources"
 
-cp "$RELEASE_BIN" "$APP_BUNDLE/Contents/MacOS/${APP_NAME}"
-chmod +x "$APP_BUNDLE/Contents/MacOS/${APP_NAME}"
+cp "$RELEASE_BIN" "$APP_BUNDLE/Contents/MacOS/${EXECUTABLE_NAME}"
+chmod +x "$APP_BUNDLE/Contents/MacOS/${EXECUTABLE_NAME}"
 cp "$ICNS_PATH" "$APP_BUNDLE/Contents/Resources/AppIcon.icns"
 
 # Copy any SwiftPM resource bundles (e.g., swift-transformers_Hub.bundle, swift-crypto_Crypto.bundle)
@@ -76,7 +77,7 @@ cat > "$APP_BUNDLE/Contents/Info.plist" <<EOF
     <key>CFBundleDisplayName</key>
     <string>${APP_NAME}</string>
     <key>CFBundleExecutable</key>
-    <string>${APP_NAME}</string>
+    <string>${EXECUTABLE_NAME}</string>
     <key>CFBundleIconFile</key>
     <string>AppIcon</string>
     <key>CFBundleIdentifier</key>
