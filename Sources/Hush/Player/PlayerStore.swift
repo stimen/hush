@@ -156,6 +156,10 @@ public final class PlayerStore {
             self.syncNowPlaying()
         }
 
+        self.queueStore.onQueueChanged = { [weak self] in
+            self?.refreshGaplessPreparedTrack()
+        }
+
         if enableSystemMediaControls {
             self.nowPlayingController = NowPlayingController(
                 callbacks: NowPlayingController.Callbacks(
@@ -175,7 +179,7 @@ public final class PlayerStore {
         guard queueStore.playAlbum(album, startingAt: track, shuffled: shuffled) != nil else {
             return
         }
-        startPlayingCurrentTrackWithSkipFallback()
+        startPlayingCurrentTrackWithSkipFallback(intent: .replace)
     }
 
     public func playTracks(
@@ -194,7 +198,7 @@ public final class PlayerStore {
         ) != nil else {
             return
         }
-        startPlayingCurrentTrackWithSkipFallback()
+        startPlayingCurrentTrackWithSkipFallback(intent: .replace)
     }
 
     public func play() {
@@ -203,9 +207,10 @@ public final class PlayerStore {
             audioEngine.resume()
             isPlaying = audioEngine.isPlaying
             playbackAnchor = audioEngine.anchor
+            refreshGaplessPreparedTrack()
             syncNowPlaying()
         } else {
-            startPlayingCurrentTrackWithSkipFallback()
+            startPlayingCurrentTrackWithSkipFallback(intent: .replace)
         }
     }
 
@@ -231,7 +236,7 @@ public final class PlayerStore {
         }) != nil else {
             return
         }
-        startPlayingCurrentTrackWithSkipFallback()
+        startPlayingCurrentTrackWithSkipFallback(intent: .replace)
     }
 
     public func previousTrack() {
@@ -241,10 +246,10 @@ public final class PlayerStore {
             if hasLoadedCurrentTrack {
                 seek(to: 0)
             } else if currentTrack != nil {
-                startPlayingCurrentTrackWithSkipFallback()
+                startPlayingCurrentTrackWithSkipFallback(intent: .replace)
             }
         case .playTrack:
-            startPlayingCurrentTrackWithSkipFallback()
+            startPlayingCurrentTrackWithSkipFallback(intent: .replace)
         case .none:
             break
         }
@@ -255,6 +260,7 @@ public final class PlayerStore {
         audioEngine.seek(to: clamped)
         isPlaying = audioEngine.isPlaying
         playbackAnchor = audioEngine.anchor
+        refreshGaplessPreparedTrack()
         syncNowPlaying()
     }
 
@@ -349,12 +355,12 @@ public final class PlayerStore {
 
     public func playManualTrack(at index: Int) {
         guard queueStore.jumpToManualTrack(at: index) != nil else { return }
-        startPlayingCurrentTrackWithSkipFallback()
+        startPlayingCurrentTrackWithSkipFallback(intent: .replace)
     }
 
     public func playSourceTrack(at index: Int) {
         guard queueStore.jumpToSourceTrack(at: index) != nil else { return }
-        startPlayingCurrentTrackWithSkipFallback()
+        startPlayingCurrentTrackWithSkipFallback(intent: .replace)
     }
 
     public func currentTime() -> TimeInterval {
@@ -378,6 +384,7 @@ public final class PlayerStore {
     public func setEndBehavior(_ behavior: QueueEndBehavior) {
         queueStore.endBehavior = behavior
         preferences.queueEndBehavior = behavior
+        refreshGaplessPreparedTrack()
         syncNowPlaying()
     }
 
@@ -400,7 +407,7 @@ public final class PlayerStore {
         if queueStore.advanceToNext(nextAlbumProvider: { [weak self] albumID in
             self?.libraryStore.nextAlbum(after: albumID)
         }) != nil {
-            startPlayingCurrentTrackWithSkipFallback()
+            startPlayingCurrentTrackWithSkipFallback(intent: .naturalContinuation)
         } else {
             isPlaying = audioEngine.isPlaying
             playbackAnchor = audioEngine.anchor
@@ -408,20 +415,20 @@ public final class PlayerStore {
         }
     }
 
-    private func startPlayingCurrentTrackWithSkipFallback() {
+    private func startPlayingCurrentTrackWithSkipFallback(intent: TrackLoadIntent) {
         var skipAttempts = 0
+        var loadIntent = intent
 
         while let track = queueStore.nowPlaying {
             do {
-                let info = try audioEngine.loadAndPlay(url: track.url)
+                let info = try audioEngine.loadAndPlay(url: track.url, intent: loadIntent)
                 duration = info.duration
                 isPlaying = audioEngine.isPlaying
                 playbackAnchor = audioEngine.anchor
                 audioDiagnostics = audioEngine.diagnostics
                 audioNotice = audioEngine.audioNotice
                 hasLoadedCurrentTrack = true
-                let nextURL = (queueStore.manualUpNext.first ?? queueStore.sourceUpcoming.first)?.url
-                audioEngine.prepareGaplessNextTrack(url: nextURL)
+                refreshGaplessPreparedTrack()
                 syncNowPlaying()
                 return
             } catch let error as AudioEngineError {
@@ -442,6 +449,7 @@ public final class PlayerStore {
                         stopCleanlyAfterFailure()
                         return
                     }
+                    loadIntent = .replace
 
                 case .deviceDisconnected:
                     // Keep the current track intact; do not mark unreadable or skip.
@@ -501,5 +509,29 @@ public final class PlayerStore {
     private func clampTime(_ time: TimeInterval) -> TimeInterval {
         guard duration > 0, time.isFinite else { return 0 }
         return min(max(time, 0), duration)
+    }
+
+    /// Keep the engine's prepared/pre-scheduled next file aligned with the live queue.
+    private func refreshGaplessPreparedTrack() {
+        guard hasLoadedCurrentTrack,
+              let current = currentTrack,
+              audioEngine.currentFileURL == current.url else {
+            return
+        }
+        audioEngine.prepareGaplessNextTrack(url: upcomingGaplessURL())
+    }
+
+    private func upcomingGaplessURL() -> URL? {
+        let nextAlbumFirstTrack: Track? = {
+            guard queueStore.endBehavior == .nextAlbum,
+                  queueStore.manualUpNext.isEmpty,
+                  queueStore.sourceUpcoming.isEmpty,
+                  !queueStore.isShuffleEnabled,
+                  let albumID = queueStore.source?.albumID ?? queueStore.nowPlaying?.albumID else {
+                return nil
+            }
+            return libraryStore.nextAlbum(after: albumID)?.tracks.first
+        }()
+        return queueStore.peekNextTrack(nextAlbumFirstTrack: nextAlbumFirstTrack)?.url
     }
 }

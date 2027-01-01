@@ -22,13 +22,22 @@ public final class QueueStore {
     public private(set) var manualUpNext: [Track] = []
     public private(set) var source: QueueSource?
     public private(set) var sourceUpcoming: [Track] = []
-    public var endBehavior: QueueEndBehavior = .stop
+    public var endBehavior: QueueEndBehavior = .stop {
+        didSet {
+            if oldValue != endBehavior {
+                notifyQueueChanged()
+            }
+        }
+    }
     public private(set) var isShuffleEnabled: Bool = false
 
     private var sourceAlbumTracks: [Track] = []
     private var historyOrigins: [Bool] = []
     private var nowPlayingFromManualQueue: Bool = false
     private let maxHistoryCount: Int = 100
+
+    /// Fired after any mutation that can change which file should sit in the gapless tail.
+    @ObservationIgnored public var onQueueChanged: (@MainActor () -> Void)?
 
     public init(endBehavior: QueueEndBehavior = .stop) {
         self.endBehavior = endBehavior
@@ -105,6 +114,7 @@ public final class QueueStore {
         }
 
         nowPlayingFromManualQueue = false
+        notifyQueueChanged()
         return nowPlaying
     }
 
@@ -155,6 +165,7 @@ public final class QueueStore {
         }
 
         nowPlayingFromManualQueue = false
+        notifyQueueChanged()
         return nowPlaying
     }
 
@@ -163,6 +174,7 @@ public final class QueueStore {
         isShuffleEnabled.toggle()
 
         guard let currentSource = source else {
+            notifyQueueChanged()
             return
         }
 
@@ -178,33 +190,40 @@ public final class QueueStore {
         } else {
             restoreSourceOrderAfterNowPlaying()
         }
+        notifyQueueChanged()
     }
 
     /// Inserts a track at the front of `manualUpNext` so it plays immediately after the current track.
     public func playNext(_ track: Track) {
         manualUpNext.insert(track, at: 0)
+        notifyQueueChanged()
     }
 
     /// Appends a track to the end of `manualUpNext`.
     public func addToQueue(_ track: Track) {
         manualUpNext.append(track)
+        notifyQueueChanged()
     }
 
     /// Removes all manually queued tracks without disturbing the active album source.
     public func clearManualUpNext() {
         manualUpNext.removeAll()
+        notifyQueueChanged()
     }
 
     public func removeManualTrack(at offsets: IndexSet) {
         manualUpNext.remove(atOffsets: offsets)
+        notifyQueueChanged()
     }
 
     public func removeManualTrack(id: String) {
         manualUpNext.removeAll { $0.id == id }
+        notifyQueueChanged()
     }
 
     public func moveManualTracks(from offsets: IndexSet, to destination: Int) {
         manualUpNext.move(fromOffsets: offsets, toOffset: destination)
+        notifyQueueChanged()
     }
 
     /// Jumps to a track in `manualUpNext`, discarding skipped items ahead of it while preserving `sourceUpcoming`.
@@ -222,6 +241,7 @@ public final class QueueStore {
         manualUpNext.removeFirst(index + 1)
         nowPlaying = selected
         nowPlayingFromManualQueue = true
+        notifyQueueChanged()
         return selected
     }
 
@@ -240,7 +260,29 @@ public final class QueueStore {
         sourceUpcoming.removeFirst(index + 1)
         nowPlaying = selected
         nowPlayingFromManualQueue = false
+        notifyQueueChanged()
         return selected
+    }
+
+    /// The track that will play after `nowPlaying` without advancing the queue.
+    /// Shuffle-repeat and shuffled next-album stay unknown until `advanceToNext`.
+    public func peekNextTrack(nextAlbumFirstTrack: Track? = nil) -> Track? {
+        if let first = manualUpNext.first {
+            return first
+        }
+        if let first = sourceUpcoming.first {
+            return first
+        }
+        switch endBehavior {
+        case .stop:
+            return nil
+        case .repeatSource:
+            guard !isShuffleEnabled else { return nil }
+            return sourceAlbumTracks.first
+        case .nextAlbum:
+            guard !isShuffleEnabled else { return nil }
+            return nextAlbumFirstTrack
+        }
     }
 
     /// Advances playback to the next track according to honest queue priority:
@@ -256,6 +298,7 @@ public final class QueueStore {
             let nextTrack = manualUpNext.removeFirst()
             nowPlaying = nextTrack
             nowPlayingFromManualQueue = true
+            notifyQueueChanged()
             return nextTrack
         }
 
@@ -266,6 +309,7 @@ public final class QueueStore {
             let nextTrack = sourceUpcoming.removeFirst()
             nowPlaying = nextTrack
             nowPlayingFromManualQueue = false
+            notifyQueueChanged()
             return nextTrack
         }
 
@@ -285,6 +329,7 @@ public final class QueueStore {
             sourceUpcoming = rebuilt
             nowPlaying = nextTrack
             nowPlayingFromManualQueue = false
+            notifyQueueChanged()
             return nextTrack
 
         case .nextAlbum:
@@ -322,6 +367,7 @@ public final class QueueStore {
 
         nowPlaying = previous
         nowPlayingFromManualQueue = previousFromManual
+        notifyQueueChanged()
         return .playTrack(previous)
     }
 
@@ -359,5 +405,9 @@ public final class QueueStore {
             let remainingIDs = Set(sourceUpcoming.map(\.id))
             sourceUpcoming = sourceAlbumTracks.filter { remainingIDs.contains($0.id) }
         }
+    }
+
+    private func notifyQueueChanged() {
+        onQueueChanged?()
     }
 }

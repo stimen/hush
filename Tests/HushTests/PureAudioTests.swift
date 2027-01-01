@@ -1367,6 +1367,68 @@ struct PureAudioTests {
         #expect(engine.diagnostics.statusNote?.contains("Exclusive Mode released externally") == true)
     }
 
+    @Test("Gapless tail is restored after seek, replaced when the next URL changes, and skipped on manual replace or rate change")
+    @MainActor
+    func gaplessTailStaysFreshAcrossSeekQueueReplaceAndRateChange() async throws {
+        let wavTrack1 = try makeTemporaryWAV(sampleRate: 96_000, bitDepth: 24, channels: 2, durationSeconds: 1.0)
+        let wavTrack2 = try makeTemporaryWAV(sampleRate: 96_000, bitDepth: 24, channels: 2, durationSeconds: 1.0)
+        let wavTrack3 = try makeTemporaryWAV(sampleRate: 96_000, bitDepth: 24, channels: 2, durationSeconds: 1.0)
+        let wav48 = try makeTemporaryWAV(sampleRate: 48_000, bitDepth: 24, channels: 2, durationSeconds: 1.0)
+        defer {
+            try? FileManager.default.removeItem(at: wavTrack1)
+            try? FileManager.default.removeItem(at: wavTrack2)
+            try? FileManager.default.removeItem(at: wavTrack3)
+            try? FileManager.default.removeItem(at: wav48)
+        }
+
+        let dawn = MockCoreAudioBackend.makeDawnPro2(nominalSampleRate: 96_000)
+        let backend = MockCoreAudioBackend(devices: [dawn], defaultDeviceID: dawn.deviceID)
+        let engine = AudioEngine(
+            backend: backend,
+            isPureModeEnabled: true,
+            isExclusiveModeEnabled: true,
+            selectedDeviceUID: dawn.uid,
+            rememberedDeviceName: dawn.name
+        )
+        defer { engine.shutdown() }
+
+        _ = try engine.loadAndPlay(url: wavTrack1)
+        engine.prepareGaplessNextTrack(url: wavTrack2)
+        await engine.waitForPreparedNextTrackForTesting()
+        #expect(engine.preScheduledNextURLForTesting == wavTrack2)
+
+        engine.seek(to: 0.2)
+        #expect(engine.isPlaying)
+        #expect(engine.hasPreScheduledNextTrackForTesting)
+        #expect(engine.preScheduledNextURLForTesting == wavTrack2)
+
+        engine.prepareGaplessNextTrack(url: wavTrack3)
+        await engine.waitForPreparedNextTrackForTesting()
+        #expect(engine.preparedNextURLForTesting == wavTrack3)
+        #expect(engine.preScheduledNextURLForTesting == wavTrack3)
+
+        engine.onTrackFinished = {
+            _ = try? engine.loadAndPlay(url: wavTrack3, intent: .replace)
+        }
+        engine.finishPlaybackFromEndForTesting()
+        #expect(engine.gaplessSeamlessTransitionCountForTesting == 0)
+        #expect(engine.isPlaying)
+        #expect(engine.currentFileURL == wavTrack3)
+
+        engine.prepareGaplessNextTrack(url: wav48)
+        await engine.waitForPreparedNextTrackForTesting()
+        #expect(engine.preparedNextURLForTesting == nil)
+        #expect(!engine.hasPreScheduledNextTrackForTesting)
+
+        engine.onTrackFinished = {
+            _ = try? engine.loadAndPlay(url: wav48, intent: .naturalContinuation)
+        }
+        engine.finishPlaybackFromEndForTesting()
+        await engine.waitForRateSwitchForTesting()
+        #expect(engine.gaplessSeamlessTransitionCountForTesting == 0)
+        #expect(engine.currentFileURL == wav48)
+    }
+
     // MARK: - Helpers
 
     private func makeBaselineBitPerfectDiagnostics(

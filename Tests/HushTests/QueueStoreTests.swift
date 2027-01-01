@@ -346,4 +346,35 @@ struct QueueStoreTests {
         store.cycleEndBehavior()
         #expect(store.endBehavior == .stop)
     }
+
+    @Test func peekNextTrackFollowsManualThenSourceThenEndBehavior() {
+        let store = QueueStore()
+        let album = Self.makeAlbum(trackCount: 3)
+        let foreign = Self.makeTrack(
+            id: "foreign",
+            title: "Foreign",
+            artist: "Other",
+            albumTitle: "Other",
+            albumID: "other",
+            trackNumber: 1
+        )
+        var changeCount = 0
+        store.onQueueChanged = { changeCount += 1 }
+
+        store.playAlbum(album)
+        #expect(store.peekNextTrack() == album.tracks[1])
+
+        store.playNext(foreign)
+        #expect(store.peekNextTrack() == foreign)
+
+        store.advanceToNext()
+        store.advanceToNext()
+        store.advanceToNext()
+        #expect(store.nowPlaying == album.tracks[2])
+        #expect(store.peekNextTrack() == nil)
+
+        store.endBehavior = .repeatSource
+        #expect(store.peekNextTrack() == album.tracks[0])
+        #expect(changeCount > 0)
+    }
 }

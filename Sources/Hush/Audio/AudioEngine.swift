@@ -49,6 +49,15 @@ public struct AudioLoadedInfo: Equatable, Sendable {
     }
 }
 
+/// Why `loadAndPlay` is starting a file. Natural continuation may keep a pre-scheduled
+/// same-format tail running; replace always stops the node and starts the requested file.
+public enum TrackLoadIntent: Equatable, Sendable {
+    /// Manual Next, Previous, album start, or queue jump. The listener interrupted playback.
+    case replace
+    /// The current track ended on its own. Promote a matching pre-scheduled tail when possible.
+    case naturalContinuation
+}
+
 /// Thread-safe monotonic generation guard used to invalidate stale `AVAudioPlayerNode` completions.
 internal final class PlaybackGenerationGuard: Sendable {
     private let state = OSAllocatedUnfairLock<UInt64>(initialState: 0)
@@ -222,6 +231,8 @@ public final class AudioEngine {
     internal var heldHogDeviceIDForTesting: AudioDeviceID? { cleanupToken.heldHogDeviceID() }
     internal var preparedNextURLForTesting: URL? { preparedNextURL }
     internal var hasPreScheduledNextTrackForTesting: Bool { preScheduledNextTrack != nil }
+    internal var preScheduledNextURLForTesting: URL? { preScheduledNextTrack?.url }
+    public var currentFileURL: URL? { currentURL }
     internal func waitForPreparedNextTrackForTesting() async {
         await prepareNextTask?.value
     }
@@ -271,6 +282,8 @@ public final class AudioEngine {
     private var activePromotedScheduleID: UUID?
     private var gaplessPlayerSampleTimeOrigin: AVAudioFramePosition = 0
     private var currentTrackScheduledFrames: AVAudioFramePosition = 0
+    /// When true, `seek(to:)` rebuilds the current remainder without putting the old tail back.
+    private var suppressGaplessTailRestore: Bool = false
 
     internal var currentGeneration: UInt64 {
         generationGuard.current
@@ -402,15 +415,23 @@ public final class AudioEngine {
         onStateChanged?()
     }
 
+    /// Keep the next file sitting on the same `playerNode` tail as the current track
+    /// until the junction. Same URL re-schedules after seek/reconfigure; a new URL
+    /// drops a stale tail before opening the replacement file.
     public func prepareGaplessNextTrack(url: URL?) {
-        guard let url else {
-            clearPreparedNextTrack()
+        if let url, preparedNextURL == url, preparedNextFile != nil {
+            tryPreSchedulePreparedNextTrack()
             return
         }
-        if preparedNextURL == url, preparedNextFile != nil {
-            return
+
+        if preScheduledNextTrack != nil, preScheduledNextTrack?.url != url {
+            dropGaplessTailKeepingCurrentPosition()
         }
         clearPreparedNextTrack()
+
+        guard let url else {
+            return
+        }
 
         guard !activeIsResampling, let currentSource = currentSourceFormat else {
             return
@@ -668,19 +689,22 @@ public final class AudioEngine {
     // MARK: - Playback API (Preserved)
 
     @discardableResult
-    public func loadAndPlay(url: URL) throws -> AudioLoadedInfo {
+    public func loadAndPlay(url: URL, intent: TrackLoadIntent = .naturalContinuation) throws -> AudioLoadedInfo {
         guard FileManager.default.fileExists(atPath: url.path) else {
             throw AudioEngineError.fileMissing(url)
         }
 
-        // Sample-accurate gapless promotion: Track 2 was already pre-scheduled behind Track 1
-        // on `playerNode` and is already rendering seamlessly without stopping or resetting `playerNode`.
-        if let seamless = pendingSeamlessTransition,
+        // Case 1 — natural gapless: the current track ended, and the matching same-format
+        // file is already rendering from the pre-scheduled tail. Update bookkeeping only.
+        if intent == .naturalContinuation,
+           let seamless = pendingSeamlessTransition,
            seamless.url == url,
            engine.isRunning,
            activeResampler == nil,
            !activeIsResampling,
            isOutputDeviceBound,
+           abs(seamless.sampleRate - activeGraphSampleRate) < 0.5,
+           seamless.channels == activeGraphChannels,
            let targetDevice = resolveTargetDevice(),
            activeDeviceID == targetDevice.deviceID {
             _ = generationGuard.advance()
@@ -725,6 +749,9 @@ public final class AudioEngine {
             )
         }
 
+        // Case 2 — manual replace, or natural end without a usable tail: do not keep
+        // any pre-scheduled audio. Same-rate files take the fast path below; a sample-rate
+        // change falls through to Case 3, the full hardware/graph pipeline.
         pendingSeamlessTransition = nil
 
         // Reuse pre-opened same-rate file when available.
@@ -819,7 +846,8 @@ public final class AudioEngine {
             cancelRateSwitchTask(releaseSuppression: false)
             cancelActiveResampler()
             resetGaplessSchedulingState()
-            // Same sample rate, channel count, device, and topology: swap on the running playerNode without tearing down engine/clock.
+            // Case 2: same sample rate, but this is a replace or a missed tail. Restart the node
+            // on the running engine. This is an ordinary switch, not a gapless junction.
             playerNode.stop()
             playerNode.reset()
 
@@ -859,7 +887,8 @@ public final class AudioEngine {
             )
         }
 
-        // Full path: unified hardware/graph configuration pipeline.
+        // Case 3 — sample rate, channel count, device, or topology changed: stop the graph,
+        // switch the DAC clock if needed, and start cleanly. A short pause here is required.
         let stage = preparePipelineStage(
             file: audioFile,
             sourceFormat: sourceFormat,
@@ -1084,6 +1113,7 @@ public final class AudioEngine {
             trackTime: time,
             isPlaying: true
         )
+        tryPreSchedulePreparedNextTrack()
     }
 
     public func stop() {
@@ -1183,6 +1213,11 @@ public final class AudioEngine {
             trackTime: clamped,
             isPlaying: isPlaying
         )
+
+        // Seek rebuilds `playerNode`, so the next file must be placed back on the tail.
+        if hasScheduledSegment, isPlaying, !suppressGaplessTailRestore {
+            tryPreSchedulePreparedNextTrack()
+        }
     }
 
     public func setVolume(_ value: Float) {
@@ -1744,6 +1779,7 @@ public final class AudioEngine {
             playerNode.play()
             isPlaying = true
             recoveryAttempts = 0
+            tryPreSchedulePreparedNextTrack()
         } else {
             hasScheduledSegment = false
             isPlaying = false
@@ -1821,6 +1857,19 @@ public final class AudioEngine {
         preparedNextURL = nil
         preparedNextFile = nil
         preparedNextSourceFormat = nil
+    }
+
+    /// Rebuild the current remainder so a stale pre-scheduled next file cannot play at the junction.
+    private func dropGaplessTailKeepingCurrentPosition() {
+        guard currentFile != nil else {
+            preScheduledNextTrack = nil
+            pendingSeamlessTransition = nil
+            return
+        }
+        suppressGaplessTailRestore = true
+        defer { suppressGaplessTailRestore = false }
+        let time = isPlaying ? currentTime() : pausedTime
+        seek(to: time)
     }
 
     private func resetGaplessSchedulingState() {

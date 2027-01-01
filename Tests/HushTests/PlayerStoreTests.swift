@@ -285,6 +285,82 @@ struct PlayerStoreTests {
         #expect(!playerStore.isScrubbing)
     }
 
+    @Test("Queue edits and seek refresh the prepared gapless next track")
+    func queueEditsAndSeekRefreshPreparedGaplessNextTrack() async throws {
+        let (defaults, suiteName) = Self.makeIsolatedDefaults()
+        let sandboxRoot = FileManager.default.temporaryDirectory
+            .appendingPathComponent("hush-playerstore-gapless-\(UUID().uuidString)", isDirectory: true)
+        let musicRoot = sandboxRoot.appendingPathComponent("Music", isDirectory: true)
+        let albumDir = musicRoot.appendingPathComponent("Test Artist/Gapless Album", isDirectory: true)
+        try FileManager.default.createDirectory(at: albumDir, withIntermediateDirectories: true)
+
+        defer {
+            defaults.removePersistentDomain(forName: suiteName)
+            try? FileManager.default.removeItem(at: sandboxRoot)
+        }
+
+        let wavData = Self.makeTinyPCMData(durationSeconds: 1.0)
+        for name in ["01 - First.wav", "02 - Second.wav", "03 - Third.wav"] {
+            try wavData.write(to: albumDir.appendingPathComponent(name))
+        }
+        let playNextURL = sandboxRoot.appendingPathComponent("Play Next.wav")
+        try wavData.write(to: playNextURL)
+
+        let libraryStore = Self.makeLibraryStore(defaults: defaults, tempRoot: sandboxRoot)
+        await libraryStore.loadFolder(musicRoot)
+        let scannedAlbum = try #require(libraryStore.albums.first)
+        #expect(scannedAlbum.tracks.count == 3)
+
+        let queueStore = QueueStore()
+        let preferences = HushPreferences(userDefaults: defaults)
+        let deviceMonitor = CoreAudioDeviceMonitor()
+        let audioEngine = AudioEngine()
+        let playerStore = PlayerStore(
+            libraryStore: libraryStore,
+            queueStore: queueStore,
+            audioEngine: audioEngine,
+            deviceMonitor: deviceMonitor,
+            preferences: preferences,
+            enableSystemMediaControls: false
+        )
+        defer {
+            playerStore.shutdownAudio()
+            deviceMonitor.stopMonitoring()
+        }
+
+        playerStore.playAlbum(scannedAlbum)
+        #expect(playerStore.isPlaying)
+        await audioEngine.waitForPreparedNextTrackForTesting()
+        #expect(audioEngine.preparedNextURLForTesting == scannedAlbum.tracks[1].url)
+        #expect(audioEngine.hasPreScheduledNextTrackForTesting)
+
+        playerStore.seek(to: 0.2)
+        await audioEngine.waitForPreparedNextTrackForTesting()
+        #expect(audioEngine.preScheduledNextURLForTesting == scannedAlbum.tracks[1].url)
+
+        let playNextTrack = Track(
+            id: "play-next",
+            url: playNextURL,
+            title: "Play Next",
+            artist: "Test Artist",
+            albumArtist: "Test Artist",
+            albumTitle: "Gapless Album",
+            albumID: scannedAlbum.id,
+            trackNumber: 99,
+            duration: 1.0,
+            artworkKey: scannedAlbum.artworkKey
+        )
+        queueStore.playNext(playNextTrack)
+        await audioEngine.waitForPreparedNextTrackForTesting()
+        #expect(audioEngine.preparedNextURLForTesting == playNextURL)
+        #expect(audioEngine.preScheduledNextURLForTesting == playNextURL)
+
+        playerStore.nextTrack()
+        #expect(playerStore.currentTrack?.id == playNextTrack.id)
+        #expect(audioEngine.gaplessSeamlessTransitionCountForTesting == 0)
+        #expect(playerStore.isPlaying)
+    }
+
     @Test("NowPlayingController.makeMPArtwork request handler runs safely off the main thread")
     func nowPlayingArtworkHandlerIsNonisolatedOffMainThread() async {
         let sourceImage = NSImage(size: NSSize(width: 64, height: 64))
