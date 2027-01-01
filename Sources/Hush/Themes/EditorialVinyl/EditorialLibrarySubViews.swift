@@ -108,23 +108,21 @@ public struct EditorialLibraryArtistsView: View {
 
     public var body: some View {
         HStack(alignment: .top, spacing: 0) {
-            // Left Master Rail
-            ScrollView(.vertical) {
-                LazyVStack(alignment: .leading, spacing: 0) {
-                    ForEach(artists) { artist in
-                        EditorialArtistMasterRow(
-                            artist: artist,
-                            isSelected: artist.id == activeArtist?.id,
-                            libraryStore: libraryStore,
-                            playerStore: playerStore,
-                            onSelect: { selectedArtistID = artist.id }
-                        )
-                    }
+            // Left Master Rail — one outer Archive scroll, no nested vertical gesture.
+            LazyVStack(alignment: .leading, spacing: 0) {
+                ForEach(artists) { artist in
+                    EditorialArtistMasterRow(
+                        artist: artist,
+                        isSelected: artist.id == activeArtist?.id,
+                        libraryStore: libraryStore,
+                        playerStore: playerStore,
+                        onSelect: { selectedArtistID = artist.id }
+                    )
                 }
-                .transaction { $0.animation = nil }
             }
-            .frame(width: 264)
-            .frame(minHeight: 460, maxHeight: 680)
+            .transaction { $0.animation = nil }
+            .frame(width: 264, alignment: .top)
+            .frame(minHeight: 460, maxHeight: .infinity, alignment: .top)
             .background(palette.surfaceElevated.opacity(0.55))
             .overlay(alignment: .trailing) {
                 Rectangle()
@@ -284,6 +282,7 @@ private struct EditorialArtistMasterRow: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.editorialPalette) private var palette
     @Environment(\.l10n) private var l10n
+    @State private var isPointerHovered: Bool = false
     @State private var isHovered: Bool = false
 
     var body: some View {
@@ -342,11 +341,11 @@ private struct EditorialArtistMasterRow: View {
         }
         .buttonStyle(.plain)
         .hushPointerCursor()
-        .onHover { hovering in
-            withAnimation(EditorialVinylMotion.hoverAnimation(isHovered: hovering, reduceMotion: reduceMotion)) {
-                isHovered = hovering
-            }
-        }
+        .editorialArchiveHover(
+            isPointerHovered: $isPointerHovered,
+            showsHoverChrome: $isHovered,
+            reduceMotion: reduceMotion
+        )
         .accessibilityLabel("\(artist.name), \(l10n.albumsPhrase(artist.albumCount)), \(l10n.tracksPlainCount(artist.trackCount))")
         .accessibilityAddTraits(isSelected ? .isSelected : [])
     }
@@ -459,6 +458,7 @@ private struct EditorialArtistTrackRow: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.editorialPalette) private var palette
     @Environment(\.l10n) private var l10n
+    @State private var isPointerHovered: Bool = false
     @State private var isHovered: Bool = false
 
     var body: some View {
@@ -520,11 +520,11 @@ private struct EditorialArtistTrackRow: View {
         }
         .buttonStyle(.plain)
         .hushPointerCursor()
-        .onHover { hovering in
-            withAnimation(EditorialVinylMotion.hoverAnimation(isHovered: hovering, reduceMotion: reduceMotion)) {
-                isHovered = hovering
-            }
-        }
+        .editorialArchiveHover(
+            isPointerHovered: $isPointerHovered,
+            showsHoverChrome: $isHovered,
+            reduceMotion: reduceMotion
+        )
         .accessibilityLabel("\(track.title), \(track.albumTitle), \(EditorialVinylFormatting.formatEditorialDuration(track.duration))")
         .contextMenu {
             Button(l10n.actionCue, action: onPlay)
@@ -820,6 +820,7 @@ private struct EditorialSongLedgerRow: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.editorialPalette) private var palette
     @Environment(\.l10n) private var l10n
+    @State private var isPointerHovered: Bool = false
     @State private var isHovered: Bool = false
 
     var body: some View {
@@ -889,11 +890,11 @@ private struct EditorialSongLedgerRow: View {
             Rectangle().fill(palette.borderHairline).frame(height: 1)
         }
         .hushPointerCursor()
-        .onHover { hovering in
-            withAnimation(EditorialVinylMotion.hoverAnimation(isHovered: hovering, reduceMotion: reduceMotion)) {
-                isHovered = hovering
-            }
-        }
+        .editorialArchiveHover(
+            isPointerHovered: $isPointerHovered,
+            showsHoverChrome: $isHovered,
+            reduceMotion: reduceMotion
+        )
         .contextMenu {
             Button(l10n.actionCue, action: onPlay)
             Button(l10n.menuPlayNext) { playerStore.queueStore.playNext(track) }

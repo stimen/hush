@@ -120,6 +120,19 @@ public extension EnvironmentValues {
     }
 }
 
+/// `true` while the Archive catalog `ScrollView` is tracking, interacting, or decelerating.
+/// Hover chrome and artwork fades stay frozen so the grid does not flash under a stationary cursor.
+private struct EditorialArchiveIsScrollingKey: EnvironmentKey {
+    static let defaultValue = false
+}
+
+public extension EnvironmentValues {
+    var editorialArchiveIsScrolling: Bool {
+        get { self[EditorialArchiveIsScrollingKey.self] }
+        set { self[EditorialArchiveIsScrollingKey.self] = newValue }
+    }
+}
+
 /// Strict 4pt / 8pt editorial spacing grid, 2-level rule hierarchy, and razor-sharp 0pt geometry tokens.
 public enum EditorialVinylSpacing {
     public static let gutterXS: CGFloat = 4

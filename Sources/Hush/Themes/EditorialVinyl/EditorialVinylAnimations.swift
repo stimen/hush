@@ -187,9 +187,60 @@ public struct EditorialNumericTransitionModifier<V: Equatable>: ViewModifier {
     }
 }
 
+/// Remembers pointer hover while Archive is scrolling, hides hover chrome for the duration,
+/// and restores the cell under the cursor with a hard cut when scrolling stops.
+private struct EditorialArchiveHoverModifier: ViewModifier {
+    @Binding var isPointerHovered: Bool
+    @Binding var showsHoverChrome: Bool
+    let reduceMotion: Bool
+
+    @Environment(\.editorialArchiveIsScrolling) private var isArchiveScrolling
+
+    func body(content: Content) -> some View {
+        content
+            .onHover { hovering in
+                isPointerHovered = hovering
+                setHoverChrome(hovering && !isArchiveScrolling, animated: !isArchiveScrolling)
+            }
+            .onChange(of: isArchiveScrolling) { _, scrolling in
+                setHoverChrome(!scrolling && isPointerHovered, animated: false)
+            }
+    }
+
+    private func setHoverChrome(_ visible: Bool, animated: Bool) {
+        guard showsHoverChrome != visible else { return }
+        if animated {
+            withAnimation(EditorialVinylMotion.hoverAnimation(isHovered: visible, reduceMotion: reduceMotion)) {
+                showsHoverChrome = visible
+            }
+        } else {
+            var transaction = Transaction(animation: nil)
+            transaction.disablesAnimations = true
+            withTransaction(transaction) {
+                showsHoverChrome = visible
+            }
+        }
+    }
+}
+
 public extension View {
     func editorialNumericTransition(countsDown: Bool = false, isActive: Bool = true) -> some View {
         modifier(EditorialNumericTransitionModifier<Int>(countsDown: countsDown, isActive: isActive, value: nil))
+    }
+
+    /// Archive hover: animate only while the catalog is idle; keep the pointer position during scroll.
+    func editorialArchiveHover(
+        isPointerHovered: Binding<Bool>,
+        showsHoverChrome: Binding<Bool>,
+        reduceMotion: Bool
+    ) -> some View {
+        modifier(
+            EditorialArchiveHoverModifier(
+                isPointerHovered: isPointerHovered,
+                showsHoverChrome: showsHoverChrome,
+                reduceMotion: reduceMotion
+            )
+        )
     }
 
     func editorialNumericTransition<V: Equatable>(

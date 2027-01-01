@@ -209,6 +209,7 @@ public struct EditorialArtworkFrame: View {
 
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.editorialPalette) private var palette
+    @Environment(\.editorialArchiveIsScrolling) private var isArchiveScrolling
     @State private var loadedImage: NSImage?
     @State private var loadedTaskID: String?
     @State private var wasFromMemory: Bool = true
@@ -237,12 +238,17 @@ public struct EditorialArtworkFrame: View {
             return artworkCache.cachedImage(forKey: artworkKey, pixelSize: pixelSize)
         }()
         let resolvedImage = isLoadedForCurrentKey ? loadedImage : syncMemoryImage
-        let shouldAnimate = isLoadedForCurrentKey && !wasFromMemory && !reduceMotion
+        let shouldAnimate = isLoadedForCurrentKey
+            && !wasFromMemory
+            && !reduceMotion
+            && !isArchiveScrolling
 
         container
             .background(palette.artworkPlaceholder)
             .overlay {
-                placeholderLayer
+                if resolvedImage == nil {
+                    placeholderLayer
+                }
             }
             .overlay {
                 if let resolvedImage {
@@ -281,7 +287,7 @@ public struct EditorialArtworkFrame: View {
                 loadedImage = result.image
 
                 if result.image != nil {
-                    if result.wasFromMemory || reduceMotion {
+                    if result.wasFromMemory || reduceMotion || isArchiveScrolling {
                         isImageVisible = true
                     } else {
                         isImageVisible = false
@@ -291,6 +297,11 @@ public struct EditorialArtworkFrame: View {
                     }
                 } else {
                     isImageVisible = false
+                }
+            }
+            .onChange(of: isArchiveScrolling) { _, scrolling in
+                if scrolling, resolvedImage != nil {
+                    isImageVisible = true
                 }
             }
     }

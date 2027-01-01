@@ -34,6 +34,7 @@ public struct EditorialLibraryArchiveView: View {
     @State private var cachedFilteredArtists: [LibraryArtistSummary] = []
     @State private var cachedFilteredTracks: [Track] = []
     @State private var qualityInspectionRequest: QualityInspectionRequest?
+    @State private var isArchiveScrolling = false
     @FocusState private var isSearchFocused: Bool
 
     public init(
@@ -145,6 +146,17 @@ public struct EditorialLibraryArchiveView: View {
                 .padding(.bottom, EditorialVinylSpacing.gutterXL)
                 .frame(minHeight: geometry.size.height, alignment: .top)
             }
+            .onScrollPhaseChange { _, newPhase in
+                let scrolling = newPhase != .idle
+                guard isArchiveScrolling != scrolling else { return }
+                // Hard cut: hover chrome and artwork fades must not animate with the scroll phase.
+                var transaction = Transaction(animation: nil)
+                transaction.disablesAnimations = true
+                withTransaction(transaction) {
+                    isArchiveScrolling = scrolling
+                }
+            }
+            .environment(\.editorialArchiveIsScrolling, isArchiveScrolling)
             .background(palette.canvas)
         }
         .background(palette.canvas)
@@ -1064,8 +1076,11 @@ private struct EditorialSleeveCard: View {
 
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.editorialPalette) private var palette
+    @Environment(\.editorialArchiveIsScrolling) private var isArchiveScrolling
     @Environment(\.l10n) private var l10n
+    @State private var isCardPointerHovered: Bool = false
     @State private var isCardHovered: Bool = false
+    @State private var isCuePointerHovered: Bool = false
     @State private var isCueHovered: Bool = false
 
     private var artistSubtitle: String {
@@ -1150,10 +1165,12 @@ private struct EditorialSleeveCard: View {
                     .opacity(showsOverlayTrigger ? 1.0 : 0.0)
                     .allowsHitTesting(showsOverlayTrigger)
                     .animation(
-                        EditorialVinylMotion.hoverAnimation(
-                            isHovered: showsOverlayTrigger,
-                            reduceMotion: reduceMotion
-                        ),
+                        isArchiveScrolling
+                            ? nil
+                            : EditorialVinylMotion.hoverAnimation(
+                                isHovered: showsOverlayTrigger,
+                                reduceMotion: reduceMotion
+                            ),
                         value: showsOverlayTrigger
                     )
             }
@@ -1169,9 +1186,8 @@ private struct EditorialSleeveCard: View {
                 Text(album.title.uppercased())
                     .editorialHeadlineMD()
                     .foregroundStyle(palette.textPrimary)
-                    .lineLimit(2)
+                    .lineLimit(2, reservesSpace: true)
                     .truncationMode(.tail)
-                    .fixedSize(horizontal: false, vertical: true)
                     .help(album.title)
 
                 Text(artistSubtitle)
@@ -1221,11 +1237,11 @@ private struct EditorialSleeveCard: View {
                 .fill(palette.borderHairline)
                 .frame(height: EditorialVinylSpacing.borderSecondary)
         }
-        .onHover { hovering in
-            withAnimation(EditorialVinylMotion.hoverAnimation(isHovered: hovering, reduceMotion: reduceMotion)) {
-                isCardHovered = hovering
-            }
-        }
+        .editorialArchiveHover(
+            isPointerHovered: $isCardPointerHovered,
+            showsHoverChrome: $isCardHovered,
+            reduceMotion: reduceMotion
+        )
         .accessibilityAction(named: Text("\(cueActionLabel) \(album.title)")) {
             onCueOrToggle()
         }
@@ -1269,11 +1285,11 @@ private struct EditorialSleeveCard: View {
         }
         .buttonStyle(EditorialTactileButtonStyle())
         .hushPointerCursor()
-        .onHover { hovering in
-            withAnimation(EditorialVinylMotion.hoverAnimation(isHovered: hovering, reduceMotion: reduceMotion)) {
-                isCueHovered = hovering
-            }
-        }
+        .editorialArchiveHover(
+            isPointerHovered: $isCuePointerHovered,
+            showsHoverChrome: $isCueHovered,
+            reduceMotion: reduceMotion
+        )
         .accessibilityLabel("\(cueActionLabel) \(album.title)")
     }
 }
