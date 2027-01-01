@@ -16,6 +16,7 @@ public struct EditorialVinylSleeveView: View {
     public let topClearance: CGFloat
     public let onBackToArchive: () -> Void
     public let onOpenFocusMode: () -> Void
+    public let onOpenCoverInspect: () -> Void
     public let onOpenLyrics: () -> Void
     public let onOpenQueue: () -> Void
 
@@ -32,6 +33,7 @@ public struct EditorialVinylSleeveView: View {
         topClearance: CGFloat = 20,
         onBackToArchive: @escaping () -> Void,
         onOpenFocusMode: @escaping () -> Void,
+        onOpenCoverInspect: @escaping () -> Void = {},
         onOpenLyrics: @escaping () -> Void,
         onOpenQueue: @escaping () -> Void
     ) {
@@ -42,6 +44,7 @@ public struct EditorialVinylSleeveView: View {
         self.topClearance = topClearance
         self.onBackToArchive = onBackToArchive
         self.onOpenFocusMode = onOpenFocusMode
+        self.onOpenCoverInspect = onOpenCoverInspect
         self.onOpenLyrics = onOpenLyrics
         self.onOpenQueue = onOpenQueue
     }
@@ -370,12 +373,7 @@ public struct EditorialVinylSleeveView: View {
     private func coverFrame(for album: Album) -> some View {
         let isThisAlbumActive = playerStore.currentTrack?.albumID == album.id
 
-        return Button {
-            if !isThisAlbumActive && !album.tracks.isEmpty {
-                playerStore.playAlbum(album)
-            }
-            onOpenFocusMode()
-        } label: {
+        return Button(action: onOpenCoverInspect) {
             ZStack(alignment: .bottomTrailing) {
                 EditorialArtworkFrame(
                     artworkKey: album.artworkKey,
@@ -388,9 +386,7 @@ public struct EditorialVinylSleeveView: View {
 
                 if isCoverHovered {
                     HStack(spacing: EditorialVinylSpacing.gutterXS) {
-                        Image(systemName: "waveform")
-                            .font(.system(size: 11, weight: .medium))
-                        Text(l10n.navNowPlaying)
+                        Text(l10n.navCover)
                             .editorialLabelSM()
                     }
                     .foregroundStyle(palette.controlOnFill)
@@ -402,13 +398,14 @@ public struct EditorialVinylSleeveView: View {
             }
         }
         .buttonStyle(.plain)
+        .hushPointerCursor()
         .onHover { hovering in
             withAnimation(EditorialVinylMotion.hoverAnimation(isHovered: hovering, reduceMotion: reduceMotion)) {
                 isCoverHovered = hovering
             }
         }
-        .help("Play sleeve and open Focus Mode")
-        .accessibilityLabel("\(l10n.navNowPlaying): \(album.title)")
+        .help(l10n.helpOpenCoverInspect)
+        .accessibilityLabel("\(l10n.menuOpenCover): \(album.title)")
         .contextMenu {
             Button("Play Album") {
                 playerStore.playAlbum(album)
@@ -416,6 +413,7 @@ public struct EditorialVinylSleeveView: View {
             Button("Shuffle Album") {
                 playerStore.playAlbum(album, shuffled: true)
             }
+            Button(l10n.menuOpenCover, action: onOpenCoverInspect)
             Button("Open Focus Mode") {
                 if !isThisAlbumActive && !album.tracks.isEmpty {
                     playerStore.playAlbum(album)

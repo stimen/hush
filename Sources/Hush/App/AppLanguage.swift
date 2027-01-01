@@ -232,6 +232,13 @@ public struct HushStrings: Equatable, Sendable {
     public var menuOpenCover: String { isRU ? "Открыть обложку" : "Open Cover" }
     public var helpOpenCoverInspect: String { isRU ? "Открыть обложку в полном качестве" : "Open full-quality cover" }
     public var helpCloseCoverInspect: String { isRU ? "Закрыть обложку" : "Close cover" }
+    public var actionCloseEsc: String { isRU ? "ЗАКРЫТЬ [ESC]" : "CLOSE [ESC]" }
+    public var coverInspectEmbedded: String { "EMBEDDED" }
+    public var helpCoverInspectFitToggle: String {
+        isRU ? "Вписать в окно или показать 1:1" : "Fit to window or show 1:1"
+    }
+    public var helpCoverInspectPreviousScan: String { isRU ? "Предыдущий скан" : "Previous scan" }
+    public var helpCoverInspectNextScan: String { isRU ? "Следующий скан" : "Next scan" }
     public var coverInspectStandbyMessage: String {
         isRU
             ? "Включите трек, чтобы открыть обложку альбома."

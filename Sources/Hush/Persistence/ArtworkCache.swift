@@ -12,6 +12,29 @@ public enum ArtworkSource: Hashable, Codable, Sendable {
     case imageFile(URL)
 }
 
+/// Native file facts for a cover or extra album scan shown in the lightbox.
+public struct ArtworkFileFacts: Equatable, Sendable {
+    public let pixelWidth: Int
+    public let pixelHeight: Int
+    public let byteCount: Int
+    public let formatLabel: String
+    public let isEmbedded: Bool
+
+    public init(
+        pixelWidth: Int,
+        pixelHeight: Int,
+        byteCount: Int,
+        formatLabel: String,
+        isEmbedded: Bool
+    ) {
+        self.pixelWidth = pixelWidth
+        self.pixelHeight = pixelHeight
+        self.byteCount = byteCount
+        self.formatLabel = formatLabel
+        self.isEmbedded = isEmbedded
+    }
+}
+
 /// Two-level artwork cache:
 /// - Level 1: RAM `NSCache` keyed by `"\(artworkKey)_\(pixelSize)"` for synchronous 0 ms lookup.
 /// - Level 2: Disk thumbnail cache in `~/Library/Caches/Hush/Artwork/` decoded & downscaled off-main-actor.
@@ -243,6 +266,26 @@ public final class ArtworkCache {
         return (nsImage, cgImage.width, cgImage.height, false)
     }
 
+    /// File facts for the original cover: dimensions, byte size, container format, embedded vs file.
+    public func loadOriginalFacts(forKey key: String) async -> ArtworkFileFacts? {
+        guard let source = sourcesByKey[key] else { return nil }
+        return await Self.readArtworkFacts(from: source)
+    }
+
+    /// Loads an arbitrary scan file (back cover, booklet page) at native resolution.
+    public func loadOriginalImage(fromFile url: URL) async -> (image: NSImage?, facts: ArtworkFileFacts?) {
+        let source = ArtworkSource.imageFile(url)
+        guard let facts = await Self.readArtworkFacts(from: source) else {
+            return (nil, nil)
+        }
+        guard let rawData = await Self.loadRawArtworkData(from: source),
+              let cgImage = Self.decodeOriginalData(rawData)
+        else {
+            return (nil, facts)
+        }
+        return (Self.makeNSImage(from: cgImage), facts)
+    }
+
     // MARK: - Helpers
 
     private static func memoryKey(forKey key: String, pixelSize: Int) -> NSString {
@@ -341,6 +384,57 @@ public final class ArtworkCache {
             return createThumbnail(from: rawData, maxPixelSize: originalPixelSizeCap)
         }
         return decodeFullImage(from: rawData)
+    }
+
+    private static func decodeOriginalData(_ data: Data) -> CGImage? {
+        guard let imageSource = CGImageSourceCreateWithData(data as CFData, nil) else {
+            return nil
+        }
+        let properties = CGImageSourceCopyPropertiesAtIndex(imageSource, 0, nil) as? [CFString: Any]
+        let width = properties?[kCGImagePropertyPixelWidth] as? Int ?? 0
+        let height = properties?[kCGImagePropertyPixelHeight] as? Int ?? 0
+        if max(width, height) > originalPixelSizeCap {
+            return createThumbnail(from: data, maxPixelSize: originalPixelSizeCap)
+        }
+        return decodeFullImage(from: data)
+    }
+
+    private static func readArtworkFacts(from source: ArtworkSource) async -> ArtworkFileFacts? {
+        guard let rawData = await loadRawArtworkData(from: source), !rawData.isEmpty else {
+            return nil
+        }
+        guard let imageSource = CGImageSourceCreateWithData(rawData as CFData, nil) else {
+            return nil
+        }
+        let properties = CGImageSourceCopyPropertiesAtIndex(imageSource, 0, nil) as? [CFString: Any]
+        let width = properties?[kCGImagePropertyPixelWidth] as? Int ?? 0
+        let height = properties?[kCGImagePropertyPixelHeight] as? Int ?? 0
+        let uti = CGImageSourceGetType(imageSource) as String?
+        let isEmbedded: Bool
+        switch source {
+        case .embeddedFLAC, .embeddedAVAsset:
+            isEmbedded = true
+        case .imageFile:
+            isEmbedded = false
+        }
+        return ArtworkFileFacts(
+            pixelWidth: width,
+            pixelHeight: height,
+            byteCount: rawData.count,
+            formatLabel: formatLabel(forUTI: uti),
+            isEmbedded: isEmbedded
+        )
+    }
+
+    private static func formatLabel(forUTI uti: String?) -> String {
+        guard let uti = uti?.lowercased() else { return "IMAGE" }
+        if uti.contains("jpeg") || uti.contains("jpg") { return "JPEG" }
+        if uti.contains("png") { return "PNG" }
+        if uti.contains("webp") { return "WEBP" }
+        if uti.contains("tiff") { return "TIFF" }
+        if uti.contains("gif") { return "GIF" }
+        if uti.contains("heic") || uti.contains("heif") { return "HEIC" }
+        return "IMAGE"
     }
 
     private static func loadRawArtworkData(from source: ArtworkSource) async -> Data? {

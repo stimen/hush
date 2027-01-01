@@ -1,241 +1,434 @@
 import AppKit
 import SwiftUI
 
-/// Full-quality album cover inspect screen.
-/// The original cover is the hero: `1:1` fit, `0px` corners, `1px` frame, paper/matte stage.
-/// Chrome stays a thin catalog ledger so the artwork remains the only large object on screen.
+/// Window-level album cover lightbox.
+/// Opaque anthracite overlay, cover as the only large object, album metadata only.
 @MainActor
 public struct EditorialCoverInspectView: View {
-    public let playerStore: PlayerStore
+    public let album: Album
     public let libraryStore: LibraryStore
     public let onClose: () -> Void
-    public let onOpenArchive: () -> Void
 
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
-    @Environment(\.editorialPalette) private var palette
     @Environment(\.l10n) private var l10n
 
-    @State private var originalImage: NSImage?
-    @State private var originalPixelWidth: Int = 0
-    @State private var originalPixelHeight: Int = 0
-    @State private var loadedTaskID: String?
-    @State private var wasFromMemory: Bool = true
-    @State private var isOriginalVisible: Bool = false
+    @State private var scans: [CoverInspectScan] = []
+    @State private var scanIndex: Int = 0
+    @State private var image: NSImage?
+    @State private var facts: ArtworkFileFacts?
+    @State private var isActualSize: Bool = false
 
     public init(
-        playerStore: PlayerStore,
+        album: Album,
         libraryStore: LibraryStore,
-        onClose: @escaping () -> Void,
-        onOpenArchive: @escaping () -> Void
+        onClose: @escaping () -> Void
     ) {
-        self.playerStore = playerStore
+        self.album = album
         self.libraryStore = libraryStore
         self.onClose = onClose
-        self.onOpenArchive = onOpenArchive
     }
 
     public var body: some View {
-        ZStack {
-            palette.artworkStage
-                .ignoresSafeArea()
-
-            if let track = playerStore.currentTrack {
-                inspectLayout(for: track)
-            } else {
-                EditorialEmptyStateView(
-                    catalogTag: "\(l10n.navCover) · \(l10n.statusStandby)",
-                    title: l10n.noRecordCued,
-                    message: l10n.coverInspectStandbyMessage,
-                    primaryActionTitle: l10n.actionOpenArchive,
-                    primaryAction: onOpenArchive
-                )
-                .frame(maxWidth: .infinity, maxHeight: .infinity)
-            }
-        }
-        .frame(maxWidth: .infinity, maxHeight: .infinity)
-    }
-
-    private func inspectLayout(for track: Track) -> some View {
-        let artworkCache = libraryStore.artworkCache
-        let revision = artworkCache.revision(forKey: track.artworkKey)
-        let taskID = "\(track.artworkKey)_original_\(revision)"
-
-        return VStack(spacing: 0) {
-            headerBar(for: track)
-            coverStage(for: track)
-            captionBar(for: track)
-        }
-        .task(id: taskID) {
-            await loadOriginalArtwork(for: track, taskID: taskID)
-        }
-    }
-
-    private func headerBar(for track: Track) -> some View {
-        HStack(spacing: EditorialVinylSpacing.gutterMD) {
-            Text(headerCatalogLabel)
-                .editorialLabelSM()
-                .foregroundStyle(palette.textPrimary)
-                .monospacedDigit()
-                .lineLimit(1)
-
-            Spacer(minLength: EditorialVinylSpacing.gutterSM)
-
-            EditorialOutlineButton(l10n.actionClose, action: onClose)
-                .accessibilityLabel(l10n.actionClose)
-        }
-        .padding(.horizontal, EditorialVinylSpacing.pageMargin)
-        .padding(.vertical, EditorialVinylSpacing.gutterMD)
-        .background(palette.canvas)
-        .overlay(alignment: .bottom) {
-            Rectangle()
-                .fill(palette.borderPrimary)
-                .frame(height: EditorialVinylSpacing.borderPrimary)
-        }
-        .accessibilityElement(children: .contain)
-        .accessibilityLabel("\(l10n.navCover), \(track.albumTitle)")
-    }
-
-    private var headerCatalogLabel: String {
-        if originalPixelWidth > 0, originalPixelHeight > 0 {
-            return "\(l10n.navCover) · \(originalPixelWidth)×\(originalPixelHeight)"
-        }
-        return l10n.navCover
-    }
-
-    private func coverStage(for track: Track) -> some View {
         GeometryReader { geometry in
-            let stagePadding = EditorialVinylSpacing.gutterXL
-            let coverSide = max(
-                120,
-                min(geometry.size.width - stagePadding * 2, geometry.size.height - stagePadding * 2)
-            )
-            let artworkCache = libraryStore.artworkCache
-            let revision = artworkCache.revision(forKey: track.artworkKey)
-            let taskID = "\(track.artworkKey)_original_\(revision)"
-            let isLoadedForCurrentKey = loadedTaskID == taskID
-            let resolvedOriginal = isLoadedForCurrentKey
-                ? originalImage
-                : artworkCache.cachedOriginalImage(forKey: track.artworkKey)
-            let shouldAnimate = isLoadedForCurrentKey && !wasFromMemory && !reduceMotion
+            let coverSide = fittedCoverSide(in: geometry.size)
+            let displaySize = displayedCoverSize(fitSide: coverSide)
 
             ZStack {
-                palette.artworkStage
-
-                Button(action: onClose) {
-                    ZStack {
-                        EditorialArtworkFrame(
-                            artworkKey: track.artworkKey,
-                            artworkCache: artworkCache,
-                            pixelSize: 960,
-                            fillSpace: false,
-                            imageContentMode: .fit
-                        )
-
-                        if let resolvedOriginal {
-                            Image(nsImage: resolvedOriginal)
-                                .resizable()
-                                .interpolation(.high)
-                                .aspectRatio(contentMode: .fit)
-                                .opacity(shouldAnimate ? (isOriginalVisible ? 1.0 : 0.0) : 1.0)
-                        }
-                    }
-                    .aspectRatio(1, contentMode: .fit)
-                    .frame(width: coverSide, height: coverSide)
-                    .overlay {
-                        Rectangle()
-                            .strokeBorder(palette.borderPrimary, lineWidth: EditorialVinylSpacing.borderSecondary)
-                    }
+                Color(hex: 0x141311)
+                    .ignoresSafeArea()
                     .contentShape(Rectangle())
+                    .onTapGesture(perform: onClose)
+
+                VStack(spacing: EditorialVinylSpacing.gutterSM) {
+                    headerBar
+                        .frame(width: max(displaySize.width, 280))
+
+                    coverStage(fitSide: coverSide, displaySize: displaySize)
+
+                    footerBar
+                        .frame(width: max(displaySize.width, 280))
                 }
-                .buttonStyle(.plain)
-                .hushPointerCursor()
-                .help(l10n.helpCloseCoverInspect)
-                .accessibilityLabel(l10n.helpCloseCoverInspect)
+                .padding(.vertical, EditorialVinylSpacing.gutterMD)
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity)
         }
-        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .focusable()
+        .focusEffectDisabled()
+        .onAppear {
+            scans = CoverInspectScanCatalog.scans(
+                for: album,
+                primarySource: libraryStore.artworkCache.source(forKey: album.artworkKey)
+            )
+            scanIndex = 0
+        }
+        .task(id: currentScanID) {
+            await loadCurrentScan()
+        }
+        .onKeyPress(.leftArrow) {
+            showPreviousScan()
+            return .handled
+        }
+        .onKeyPress(.rightArrow) {
+            showNextScan()
+            return .handled
+        }
+        .background {
+            CoverInspectInputMonitor(
+                onScrollToggle: toggleActualSize,
+                onPreviousScan: showPreviousScan,
+                onNextScan: showNextScan
+            )
+        }
+        .accessibilityAddTraits(.isModal)
+        .accessibilityLabel("\(l10n.navCover), \(album.artist), \(album.title)")
     }
 
-    private func captionBar(for track: Track) -> some View {
+    private var currentScan: CoverInspectScan? {
+        guard scans.indices.contains(scanIndex) else { return scans.first }
+        return scans[scanIndex]
+    }
+
+    private var currentScanID: String {
+        currentScan?.id ?? album.artworkKey
+    }
+
+    private var headerTitle: String {
+        let yearSuffix = album.year.map { " (\($0))" } ?? ""
+        return "\(album.artist.uppercased()) — \(album.title.uppercased())\(yearSuffix)"
+    }
+
+    private var headerBar: some View {
         HStack(alignment: .center, spacing: EditorialVinylSpacing.gutterMD) {
-            EditorialVermilionMarker(isPlaying: playerStore.isPlaying, size: 6)
-
-            VStack(alignment: .leading, spacing: 2) {
-                Text(track.title)
-                    .editorialTitleMD()
-                    .foregroundStyle(palette.textPrimary)
-                    .lineLimit(1)
-                    .truncationMode(.tail)
-
-                Text("\(track.artist.uppercased()) — \(track.albumTitle.uppercased())")
-                    .editorialLabelSM()
-                    .foregroundStyle(palette.textMuted)
-                    .lineLimit(1)
-                    .truncationMode(.tail)
-            }
+            Text(headerTitle)
+                .editorialLabelSM()
+                .foregroundStyle(Color(hex: 0xF4F1EA))
+                .lineLimit(1)
+                .truncationMode(.tail)
+                .help(headerTitle)
 
             Spacer(minLength: EditorialVinylSpacing.gutterSM)
 
-            Text(EditorialVinylFormatting.resolutionBadge(for: track.format))
-                .editorialLabelSM()
-                .foregroundStyle(palette.textMuted)
-                .monospacedDigit()
-                .lineLimit(1)
+            Button(action: onClose) {
+                Text(l10n.actionCloseEsc)
+                    .editorialLabelSM()
+                    .foregroundStyle(Color(hex: 0xF4F1EA))
+                    .padding(.horizontal, EditorialVinylSpacing.gutterSM)
+                    .padding(.vertical, 6)
+                    .overlay {
+                        Rectangle()
+                            .strokeBorder(Color(hex: 0xF4F1EA, alpha: 0.55), lineWidth: EditorialVinylSpacing.borderSecondary)
+                    }
+                    .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .hushPointerCursor()
+            .accessibilityLabel(l10n.actionClose)
         }
-        .padding(.horizontal, EditorialVinylSpacing.pageMargin)
-        .padding(.vertical, EditorialVinylSpacing.gutterMD)
-        .background(palette.canvas)
-        .overlay(alignment: .top) {
-            Rectangle()
-                .fill(palette.borderPrimary)
-                .frame(height: EditorialVinylSpacing.borderPrimary)
-        }
-        .accessibilityElement(children: .combine)
-        .accessibilityLabel("\(track.title), \(track.artist), \(track.albumTitle)")
     }
 
-    private func loadOriginalArtwork(for track: Track, taskID: String) async {
-        let cache = libraryStore.artworkCache
+    private var footerBar: some View {
+        HStack(alignment: .center, spacing: EditorialVinylSpacing.gutterMD) {
+            Text(footerFactsLabel)
+                .editorialLabelSM()
+                .foregroundStyle(Color(hex: 0x9C988F))
+                .monospacedDigit()
+                .lineLimit(1)
 
-        if let cached = cache.cachedOriginalImage(forKey: track.artworkKey) {
-            let size = cache.cachedOriginalPixelSize(forKey: track.artworkKey) ?? (0, 0)
-            if loadedTaskID != taskID || originalImage !== cached {
-                wasFromMemory = true
-                loadedTaskID = taskID
-                originalImage = cached
-                originalPixelWidth = size.width
-                originalPixelHeight = size.height
-                isOriginalVisible = true
-            }
-            return
-        }
+            Spacer(minLength: EditorialVinylSpacing.gutterSM)
 
-        originalImage = nil
-        originalPixelWidth = 0
-        originalPixelHeight = 0
-        isOriginalVisible = false
+            if scans.count > 1 {
+                HStack(spacing: EditorialVinylSpacing.gutterSM) {
+                    Button(action: showPreviousScan) {
+                        Text("←")
+                            .editorialLabelSM()
+                            .foregroundStyle(Color(hex: 0xF4F1EA))
+                            .frame(width: 22, height: 22)
+                            .overlay {
+                                Rectangle()
+                                    .strokeBorder(Color(hex: 0xF4F1EA, alpha: 0.55), lineWidth: EditorialVinylSpacing.borderSecondary)
+                            }
+                    }
+                    .buttonStyle(.plain)
+                    .hushPointerCursor()
+                    .accessibilityLabel(l10n.helpCoverInspectPreviousScan)
 
-        let result = await cache.loadOriginalImage(forKey: track.artworkKey)
-        guard !Task.isCancelled else { return }
+                    Text(scanIndexLabel)
+                        .editorialLabelSM()
+                        .foregroundStyle(Color(hex: 0xF4F1EA))
+                        .monospacedDigit()
 
-        wasFromMemory = result.wasFromMemory
-        loadedTaskID = taskID
-        originalImage = result.image
-        originalPixelWidth = result.pixelWidth
-        originalPixelHeight = result.pixelHeight
-
-        if result.image != nil {
-            if result.wasFromMemory || reduceMotion {
-                isOriginalVisible = true
-            } else {
-                isOriginalVisible = false
-                withAnimation(EditorialVinylMotion.emilEaseOut(duration: 0.16)) {
-                    isOriginalVisible = true
+                    Button(action: showNextScan) {
+                        Text("→")
+                            .editorialLabelSM()
+                            .foregroundStyle(Color(hex: 0xF4F1EA))
+                            .frame(width: 22, height: 22)
+                            .overlay {
+                                Rectangle()
+                                    .strokeBorder(Color(hex: 0xF4F1EA, alpha: 0.55), lineWidth: EditorialVinylSpacing.borderSecondary)
+                            }
+                    }
+                    .buttonStyle(.plain)
+                    .hushPointerCursor()
+                    .accessibilityLabel(l10n.helpCoverInspectNextScan)
                 }
             }
+        }
+    }
+
+    private var footerFactsLabel: String {
+        guard let facts else { return "—" }
+        let sizeLabel = ByteCountFormatter.string(fromByteCount: Int64(facts.byteCount), countStyle: .file)
+        let origin = facts.isEmbedded ? l10n.coverInspectEmbedded : facts.formatLabel
+        if facts.isEmbedded {
+            return "\(facts.pixelWidth)×\(facts.pixelHeight) · \(facts.formatLabel) · \(sizeLabel) · \(origin)"
+        }
+        return "\(facts.pixelWidth)×\(facts.pixelHeight) · \(facts.formatLabel) · \(sizeLabel)"
+    }
+
+    private var scanIndexLabel: String {
+        let current = EditorialVinylFormatting.zeroPaddedIndex(scanIndex + 1)
+        let total = EditorialVinylFormatting.zeroPaddedIndex(scans.count)
+        return "\(current) / \(total)"
+    }
+
+    private func coverStage(fitSide: CGFloat, displaySize: CGSize) -> some View {
+        let content = coverImage(displaySize: displaySize)
+
+        return Group {
+            if isActualSize {
+                ScrollView([.horizontal, .vertical]) {
+                    content
+                        .frame(maxWidth: .infinity, maxHeight: .infinity)
+                }
+                .frame(width: min(fitSide * 1.05, displaySize.width + 2), height: min(fitSide * 1.05, displaySize.height + 2))
+            } else {
+                content
+            }
+        }
+    }
+
+    private func coverImage(displaySize: CGSize) -> some View {
+        Button(action: toggleActualSize) {
+            ZStack {
+                Color(hex: 0x0A0A09)
+
+                if let image {
+                    Image(nsImage: image)
+                        .resizable()
+                        .interpolation(isActualSize ? .none : .high)
+                        .aspectRatio(contentMode: .fit)
+                } else {
+                    EditorialArtworkFrame(
+                        artworkKey: album.artworkKey,
+                        artworkCache: libraryStore.artworkCache,
+                        pixelSize: 960,
+                        fillSpace: false,
+                        imageContentMode: .fit
+                    )
+                }
+            }
+            .frame(width: displaySize.width, height: displaySize.height)
+            .overlay {
+                Rectangle()
+                    .strokeBorder(Color(hex: 0xF4F1EA, alpha: 0.28), lineWidth: EditorialVinylSpacing.borderSecondary)
+            }
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .hushPointerCursor()
+        .help(l10n.helpCoverInspectFitToggle)
+        .accessibilityLabel(l10n.helpCoverInspectFitToggle)
+    }
+
+    private func fittedCoverSide(in size: CGSize) -> CGFloat {
+        let reservedChrome: CGFloat = 88
+        let maxByHeight = max(160, size.height * 0.82)
+        let maxByWidth = max(160, size.width - EditorialVinylSpacing.gutterXL * 2)
+        return min(maxByHeight, maxByWidth, max(160, size.height - reservedChrome))
+    }
+
+    private func displayedCoverSize(fitSide: CGFloat) -> CGSize {
+        guard isActualSize, let facts, facts.pixelWidth > 0, facts.pixelHeight > 0 else {
+            return CGSize(width: fitSide, height: fitSide)
+        }
+        let scale = NSScreen.main?.backingScaleFactor ?? 2
+        return CGSize(
+            width: CGFloat(facts.pixelWidth) / scale,
+            height: CGFloat(facts.pixelHeight) / scale
+        )
+    }
+
+    private func toggleActualSize() {
+        isActualSize.toggle()
+    }
+
+    private func showPreviousScan() {
+        guard scans.count > 1 else { return }
+        scanIndex = (scanIndex - 1 + scans.count) % scans.count
+        isActualSize = false
+    }
+
+    private func showNextScan() {
+        guard scans.count > 1 else { return }
+        scanIndex = (scanIndex + 1) % scans.count
+        isActualSize = false
+    }
+
+    private func loadCurrentScan() async {
+        guard let scan = currentScan else { return }
+        image = nil
+        facts = nil
+
+        switch scan {
+        case .primary:
+            let result = await libraryStore.artworkCache.loadOriginalImage(forKey: album.artworkKey)
+            let loadedFacts = await libraryStore.artworkCache.loadOriginalFacts(forKey: album.artworkKey)
+            guard !Task.isCancelled else { return }
+            image = result.image
+            facts = loadedFacts ?? ArtworkFileFacts(
+                pixelWidth: result.pixelWidth,
+                pixelHeight: result.pixelHeight,
+                byteCount: 0,
+                formatLabel: "IMAGE",
+                isEmbedded: false
+            )
+
+        case .file(let url):
+            let result = await libraryStore.artworkCache.loadOriginalImage(fromFile: url)
+            guard !Task.isCancelled else { return }
+            image = result.image
+            facts = result.facts
+        }
+    }
+}
+
+// MARK: - Scan catalog
+
+enum CoverInspectScan: Equatable, Identifiable {
+    case primary
+    case file(URL)
+
+    var id: String {
+        switch self {
+        case .primary:
+            return "primary"
+        case .file(let url):
+            return url.standardizedFileURL.path
+        }
+    }
+}
+
+enum CoverInspectScanCatalog {
+    private static let imageExtensions: Set<String> = ["jpg", "jpeg", "png", "webp", "tif", "tiff"]
+
+    static func scans(for album: Album, primarySource: ArtworkSource?) -> [CoverInspectScan] {
+        var result: [CoverInspectScan] = [.primary]
+        let folderURL = album.folderURL.standardizedFileURL
+        let primaryPath: String? = {
+            if case .imageFile(let url) = primarySource {
+                return url.standardizedFileURL.path
+            }
+            return nil
+        }()
+
+        let files = (try? FileManager.default.contentsOfDirectory(
+            at: folderURL,
+            includingPropertiesForKeys: [.isRegularFileKey],
+            options: [.skipsHiddenFiles]
+        )) ?? []
+
+        let extras = files
+            .filter { imageExtensions.contains($0.pathExtension.lowercased()) }
+            .filter { $0.standardizedFileURL.path != primaryPath }
+            .sorted { lhs, rhs in
+                rank(for: lhs.lastPathComponent) < rank(for: rhs.lastPathComponent)
+                    || (rank(for: lhs.lastPathComponent) == rank(for: rhs.lastPathComponent)
+                        && lhs.lastPathComponent.localizedStandardCompare(rhs.lastPathComponent) == .orderedAscending)
+            }
+
+        result.append(contentsOf: extras.map { .file($0) })
+        return result
+    }
+
+    private static func rank(for fileName: String) -> Int {
+        let name = fileName.lowercased()
+        if name.contains("back") || name.contains("rear") { return 1 }
+        if name.contains("booklet") || name.contains("inside") || name.contains("inlay") { return 2 }
+        if name.contains("disc") || name.contains("cd") || name.contains("tray") { return 3 }
+        return 4
+    }
+}
+
+// MARK: - Scroll / arrow monitor
+
+@MainActor
+private struct CoverInspectInputMonitor: NSViewRepresentable {
+    let onScrollToggle: () -> Void
+    let onPreviousScan: () -> Void
+    let onNextScan: () -> Void
+
+    func makeNSView(context: Context) -> CoverInspectInputNSView {
+        let view = CoverInspectInputNSView()
+        view.onScrollToggle = onScrollToggle
+        view.onPreviousScan = onPreviousScan
+        view.onNextScan = onNextScan
+        return view
+    }
+
+    func updateNSView(_ nsView: CoverInspectInputNSView, context: Context) {
+        nsView.onScrollToggle = onScrollToggle
+        nsView.onPreviousScan = onPreviousScan
+        nsView.onNextScan = onNextScan
+    }
+}
+
+@MainActor
+private final class CoverInspectInputNSView: NSView {
+    var onScrollToggle: (() -> Void)?
+    var onPreviousScan: (() -> Void)?
+    var onNextScan: (() -> Void)?
+
+    private var monitor: Any?
+    private var lastScrollToggleAt: TimeInterval = 0
+
+    override func viewDidMoveToWindow() {
+        super.viewDidMoveToWindow()
+        if window != nil {
+            installMonitor()
         } else {
-            isOriginalVisible = false
+            removeMonitor()
+        }
+    }
+
+    private func installMonitor() {
+        guard monitor == nil else { return }
+        monitor = NSEvent.addLocalMonitorForEvents(matching: [.scrollWheel, .keyDown]) { [weak self] event in
+            guard let self else { return event }
+            if event.type == .scrollWheel {
+                let now = ProcessInfo.processInfo.systemUptime
+                if now - self.lastScrollToggleAt > 0.28, abs(event.scrollingDeltaY) > 1.5 {
+                    self.lastScrollToggleAt = now
+                    self.onScrollToggle?()
+                }
+                return event
+            }
+            if event.type == .keyDown, event.modifierFlags.intersection(.deviceIndependentFlagsMask).isEmpty {
+                if event.keyCode == 123 {
+                    self.onPreviousScan?()
+                    return nil
+                }
+                if event.keyCode == 124 {
+                    self.onNextScan?()
+                    return nil
+                }
+            }
+            return event
+        }
+    }
+
+    private func removeMonitor() {
+        if let monitor {
+            NSEvent.removeMonitor(monitor)
+            self.monitor = nil
         }
     }
 }

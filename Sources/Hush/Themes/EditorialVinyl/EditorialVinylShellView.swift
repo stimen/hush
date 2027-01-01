@@ -22,6 +22,7 @@ public struct EditorialVinylShellView: View {
 
     @State private var activeScreen: EditorialVinylScreen = .archive
     @State private var isCoverInspectPresented: Bool = false
+    @State private var coverInspectAlbumID: String?
 
     public init(
         libraryStore: LibraryStore,
@@ -105,6 +106,7 @@ public struct EditorialVinylShellView: View {
     }
 
     public var body: some View {
+        ZStack(alignment: .top) {
         VStack(spacing: 0) {
             EditorialTopBarView(isFullScreen: navStore.isFullScreen)
 
@@ -131,22 +133,6 @@ public struct EditorialVinylShellView: View {
                         .frame(maxWidth: .infinity, maxHeight: .infinity)
                         .id(activeScreen)
 
-                    if isCoverInspectPresented {
-                        EditorialCoverInspectView(
-                            playerStore: playerStore,
-                            libraryStore: libraryStore,
-                            onClose: {
-                                dismissCoverInspect()
-                            },
-                            onOpenArchive: {
-                                dismissCoverInspect()
-                                navigate(to: .archive)
-                            }
-                        )
-                        .frame(maxWidth: .infinity, maxHeight: .infinity)
-                        .zIndex(5)
-                    }
-
                     EditorialNoticeOverlayHost(playerStore: playerStore)
                         .padding(.horizontal, EditorialVinylSpacing.pageMargin)
                         .padding(.bottom, EditorialVinylSpacing.gutterMD)
@@ -167,7 +153,9 @@ public struct EditorialVinylShellView: View {
                         navigate(to: .focus)
                     },
                     onOpenCoverInspect: {
-                        toggleCoverInspect()
+                        if let albumID = playerStore.currentTrack?.albumID {
+                            presentCoverInspect(albumID: albumID)
+                        }
                     },
                     onOpenSleeve: { albumID in
                         if let album = libraryStore.album(forID: albumID) {
@@ -181,6 +169,23 @@ public struct EditorialVinylShellView: View {
                 )
                 .zIndex(10)
             }
+        }
+
+        if isCoverInspectPresented,
+           let albumID = coverInspectAlbumID,
+           let album = libraryStore.album(forID: albumID)
+        {
+            EditorialCoverInspectView(
+                album: album,
+                libraryStore: libraryStore,
+                onClose: {
+                    dismissCoverInspect()
+                }
+            )
+            .padding(.top, EditorialVinylSpacing.topBarHeight)
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
+            .zIndex(50)
+        }
         }
         .environment(\.editorialPalette, palette)
         .environment(\.l10n, l10n)
@@ -263,9 +268,6 @@ public struct EditorialVinylShellView: View {
             lyricsStore.handleTrackChange(playerStore.currentTrack)
             if activeScreen == .lyrics {
                 lyricsStore.loadLyricsIfNeeded(for: playerStore.currentTrack)
-            }
-            if playerStore.currentTrack == nil {
-                dismissCoverInspect()
             }
         }
         .onChange(of: libraryStore.artworkCache.revision(forKey: playerStore.currentTrack?.artworkKey ?? "")) { _, _ in
@@ -357,6 +359,11 @@ public struct EditorialVinylShellView: View {
                 onOpenFocusMode: {
                     navigate(to: .focus)
                 },
+                onOpenCoverInspect: {
+                    if let albumID = sleeveAlbum?.id {
+                        presentCoverInspect(albumID: albumID)
+                    }
+                },
                 onOpenLyrics: {
                     if let track = playerStore.currentTrack {
                         lyricsStore.loadLyricsIfNeeded(for: track)
@@ -393,7 +400,9 @@ public struct EditorialVinylShellView: View {
                     navigate(to: .queue)
                 },
                 onOpenCoverInspect: {
-                    presentCoverInspect()
+                    if let albumID = playerStore.currentTrack?.albumID {
+                        presentCoverInspect(albumID: albumID)
+                    }
                 }
             )
 
@@ -462,11 +471,12 @@ public struct EditorialVinylShellView: View {
         }
     }
 
-    private func presentCoverInspect() {
-        guard playerStore.currentTrack != nil else { return }
+    private func presentCoverInspect(albumID: String) {
+        guard libraryStore.album(forID: albumID) != nil else { return }
         var transaction = Transaction(animation: nil)
         transaction.disablesAnimations = true
         withTransaction(transaction) {
+            coverInspectAlbumID = albumID
             isCoverInspectPresented = true
         }
     }
@@ -477,14 +487,7 @@ public struct EditorialVinylShellView: View {
         transaction.disablesAnimations = true
         withTransaction(transaction) {
             isCoverInspectPresented = false
-        }
-    }
-
-    private func toggleCoverInspect() {
-        if isCoverInspectPresented {
-            dismissCoverInspect()
-        } else {
-            presentCoverInspect()
+            coverInspectAlbumID = nil
         }
     }
 
