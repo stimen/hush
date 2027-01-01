@@ -67,7 +67,6 @@ public struct EditorialFocusNowPlayingView: View {
 
     private func activeFocusLayout(for track: Track) -> some View {
         let album = libraryStore.album(forID: track.albumID)
-        let effectiveDuration = playerStore.duration > 0 ? playerStore.duration : track.duration
 
         let minLeftWidth: CGFloat = 300
 
@@ -100,7 +99,7 @@ public struct EditorialFocusNowPlayingView: View {
             }
 
             // Bottom Full-Width Precision Horizontal Ruler Scrubber & Transport Controls
-            bottomTransportFooter(track: track, duration: effectiveDuration)
+            bottomTransportFooter(track: track)
                 .layoutPriority(1)
                 .fixedSize(horizontal: false, vertical: true)
         }
@@ -204,10 +203,6 @@ public struct EditorialFocusNowPlayingView: View {
                 Rectangle()
                     .strokeBorder(palette.borderPrimary, lineWidth: EditorialVinylSpacing.borderSecondary)
             }
-            .matchedGeometryEffect(
-                id: "album-\(track.albumID)",
-                in: artworkNamespace
-            )
             .padding(16)
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -290,8 +285,8 @@ public struct EditorialFocusNowPlayingView: View {
                 .hushPointerCursor()
                 .onHover { hovering in
                     withAnimation(
-                        EditorialVinylMotion.animation(
-                            EditorialVinylMotion.stateChange,
+                        EditorialVinylMotion.hoverAnimation(
+                            isHovered: hovering,
                             reduceMotion: reduceMotion
                         )
                     ) {
@@ -299,6 +294,7 @@ public struct EditorialFocusNowPlayingView: View {
                     }
                 }
                 .help("Open album: \(track.artist) — \(track.albumTitle)")
+                .accessibilityLabel("\(track.artist) — \(track.albumTitle)")
             }
             .padding(.top, isCompact ? EditorialVinylSpacing.gutterSM : EditorialVinylSpacing.gutterLG)
 
@@ -343,54 +339,25 @@ public struct EditorialFocusNowPlayingView: View {
 
     // MARK: - Bottom Scrubber & Flat Rectangular Transport
 
-    private func bottomTransportFooter(track: Track, duration: TimeInterval) -> some View {
+    private func bottomTransportFooter(track: Track) -> some View {
         VStack(alignment: .leading, spacing: EditorialVinylSpacing.gutterLG) {
             EditorialRulerScrubberView(
-                anchor: playerStore.playbackAnchor,
-                duration: duration,
-                isPlaying: playerStore.isPlaying,
-                isScrubbing: playerStore.isScrubbing,
-                scrubPreviewTime: playerStore.scrubPreviewTime,
-                isEnabled: duration > 0,
-                onBeginScrubbing: { playerStore.beginScrubbing(to: $0) },
-                onUpdateScrubbing: { playerStore.updateScrubbing(to: $0) },
-                onEndScrubbing: { playerStore.endScrubbing(at: $0) }
+                playerStore: playerStore,
+                fallbackDuration: track.duration
             )
 
             HStack(spacing: EditorialVinylSpacing.gutterMD) {
-                transportControlsCluster
+                EditorialFocusTransportControls(
+                    playerStore: playerStore,
+                    onOpenLyrics: onOpenLyrics,
+                    onOpenQueue: onOpenQueue
+                )
                 Spacer(minLength: 0)
             }
         }
         .padding(.horizontal, EditorialVinylSpacing.pageMargin)
         .padding(.vertical, EditorialVinylSpacing.gutterLG)
         .background(palette.canvas)
-    }
-
-    private var transportControlsCluster: some View {
-        HStack(spacing: EditorialVinylSpacing.gutterXS) {
-            EditorialOutlineButton(l10n.actionPrev, systemImage: "backward.end.fill") {
-                playerStore.previousTrack()
-            }
-
-            EditorialPrimaryButton(
-                playerStore.isPlaying ? l10n.actionPause : l10n.actionPlay,
-                systemImage: playerStore.isPlaying ? "pause.fill" : "play.fill"
-            ) {
-                playerStore.togglePlayPause()
-            }
-
-            EditorialOutlineButton(l10n.actionNext, systemImage: "forward.end.fill") {
-                playerStore.nextTrack()
-            }
-
-            Spacer()
-                .frame(width: EditorialVinylSpacing.gutterSM)
-
-            EditorialOutlineButton(l10n.navLyrics, systemImage: "text.alignleft", action: onOpenLyrics)
-
-            EditorialOutlineButton(l10n.navQueue, systemImage: "list.bullet", action: onOpenQueue)
-        }
     }
 
     // MARK: - Archival Metadata Formatters
@@ -434,20 +401,58 @@ public struct EditorialFocusNowPlayingView: View {
     }
 }
 
+// MARK: - Isolated Focus Transport Controls
+
+@MainActor
+private struct EditorialFocusTransportControls: View {
+    let playerStore: PlayerStore
+    let onOpenLyrics: () -> Void
+    let onOpenQueue: () -> Void
+
+    @Environment(\.l10n) private var l10n
+
+    var body: some View {
+        let isPlaying = playerStore.isPlaying
+
+        HStack(spacing: EditorialVinylSpacing.gutterXS) {
+            EditorialOutlineButton(l10n.actionPrev, systemImage: "backward.end.fill") {
+                playerStore.previousTrack()
+            }
+            .accessibilityLabel(l10n.actionPrev)
+
+            EditorialPrimaryButton(
+                isPlaying ? l10n.actionPause : l10n.actionPlay,
+                systemImage: isPlaying ? "pause.fill" : "play.fill"
+            ) {
+                playerStore.togglePlayPause()
+            }
+            .accessibilityLabel(isPlaying ? l10n.actionPause : l10n.actionPlay)
+
+            EditorialOutlineButton(l10n.actionNext, systemImage: "forward.end.fill") {
+                playerStore.nextTrack()
+            }
+            .accessibilityLabel(l10n.actionNext)
+
+            Spacer()
+                .frame(width: EditorialVinylSpacing.gutterSM)
+
+            EditorialOutlineButton(l10n.navLyrics, systemImage: "text.alignleft", action: onOpenLyrics)
+                .accessibilityLabel(l10n.navLyrics)
+
+            EditorialOutlineButton(l10n.navQueue, systemImage: "list.bullet", action: onOpenQueue)
+                .accessibilityLabel(l10n.navQueue)
+        }
+    }
+}
+
 // MARK: - Isolated 60Hz Precision Horizontal Ruler Scrubber
 
-/// Leaf 60Hz ruler scrubber driven by `PlaybackAnchor` + `TimelineView` with hover cursor & live timecode preview.
+/// Leaf 60Hz ruler scrubber reading `playerStore` directly so ticks and scrubbing never invalidate
+/// `EditorialFocusNowPlayingView.body`. Disables `.numericText` while actively scrubbing (`isScrubbing == true`).
 @MainActor
 private struct EditorialRulerScrubberView: View {
-    let anchor: PlaybackAnchor?
-    let duration: TimeInterval
-    let isPlaying: Bool
-    let isScrubbing: Bool
-    let scrubPreviewTime: TimeInterval
-    let isEnabled: Bool
-    let onBeginScrubbing: (TimeInterval) -> Void
-    let onUpdateScrubbing: (TimeInterval) -> Void
-    let onEndScrubbing: (TimeInterval) -> Void
+    let playerStore: PlayerStore
+    let fallbackDuration: TimeInterval
 
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.editorialPalette) private var palette
@@ -459,17 +464,32 @@ private struct EditorialRulerScrubberView: View {
     private static let tickCount: Int = 40
 
     var body: some View {
-        TimelineView(.animation(minimumInterval: 1.0 / 60.0, paused: !isPlaying || isScrubbing || isDraggingLocal || duration <= 0)) { _ in
-            let currentTime = resolvedTime()
-            let fraction = resolvedFraction(for: currentTime)
+        let anchor = playerStore.playbackAnchor
+        let duration = playerStore.duration > 0 ? playerStore.duration : fallbackDuration
+        let isPlaying = playerStore.isPlaying
+        let isScrubbing = playerStore.isScrubbing
+        let scrubPreviewTime = playerStore.scrubPreviewTime
+        let isEnabled = duration > 0
+        let activelyScrubbing = isScrubbing || isDraggingLocal
+
+        TimelineView(.animation(minimumInterval: 1.0 / 60.0, paused: !isPlaying || activelyScrubbing || !isEnabled)) { _ in
+            let currentTime = resolvedTime(
+                anchor: anchor,
+                duration: duration,
+                isPlaying: isPlaying,
+                isScrubbing: activelyScrubbing,
+                scrubPreviewTime: scrubPreviewTime
+            )
+            let fraction = resolvedFraction(for: currentTime, duration: duration)
+            let elapsedText = EditorialVinylFormatting.formatEditorialDuration(currentTime)
 
             VStack(spacing: EditorialVinylSpacing.gutterXS) {
                 HStack(alignment: .firstTextBaseline) {
-                    Text(EditorialVinylFormatting.formatEditorialDuration(currentTime))
+                    Text(elapsedText)
                         .editorialLabelLG()
                         .foregroundStyle(palette.textPrimary)
                         .monospacedDigit()
-                        .editorialNumericTransition()
+                        .editorialNumericTransition(value: elapsedText, isActive: !activelyScrubbing)
 
                     Spacer(minLength: EditorialVinylSpacing.gutterSM)
 
@@ -479,12 +499,24 @@ private struct EditorialRulerScrubberView: View {
                         .monospacedDigit()
                 }
 
-                rulerTrack(fraction: fraction, currentTime: currentTime)
+                rulerTrack(
+                    fraction: fraction,
+                    currentTime: currentTime,
+                    duration: duration,
+                    isEnabled: isEnabled,
+                    isActivelyScrubbing: activelyScrubbing
+                )
             }
         }
     }
 
-    private func rulerTrack(fraction: CGFloat, currentTime: TimeInterval) -> some View {
+    private func rulerTrack(
+        fraction: CGFloat,
+        currentTime: TimeInterval,
+        duration: TimeInterval,
+        isEnabled: Bool,
+        isActivelyScrubbing: Bool
+    ) -> some View {
         let majorTickColor = palette.scrubberFill
         let minorTickColor = palette.textMuted
 
@@ -493,7 +525,7 @@ private struct EditorialRulerScrubberView: View {
             let fillWidth = max(0, min(trackWidth, fraction * trackWidth))
             let needleX = min(max(fraction * trackWidth, 1), max(1, trackWidth - 1))
             let clampedHoverX = hoverLocationX.map { min(max($0, 0), trackWidth) }
-            let hoverTime = clampedHoverX.map { targetTime(forLocationX: $0, trackWidth: trackWidth) }
+            let hoverTime = clampedHoverX.map { targetTime(forLocationX: $0, trackWidth: trackWidth, duration: duration) }
 
             ZStack(alignment: .leading) {
                 palette.canvas
@@ -540,6 +572,7 @@ private struct EditorialRulerScrubberView: View {
                     let labelX = min(max(clampedHoverX, 30), max(30, trackWidth - 30))
                     Text(EditorialVinylFormatting.formatEditorialDuration(hoverTime))
                         .editorialLabelSM()
+                        .monospacedDigit()
                         .foregroundStyle(palette.controlOnFill)
                         .padding(.horizontal, 6)
                         .padding(.vertical, 2)
@@ -551,7 +584,7 @@ private struct EditorialRulerScrubberView: View {
                 // Crisp 2pt Vermilion Playhead Needle (thickens to 3pt on active scrub)
                 Rectangle()
                     .fill(palette.vermilion)
-                    .frame(width: (isDraggingLocal || isScrubbing) ? 3 : 2)
+                    .frame(width: isActivelyScrubbing ? 3 : 2)
                     .frame(maxHeight: .infinity)
                     .offset(x: needleX - 1)
                     .allowsHitTesting(false)
@@ -572,13 +605,13 @@ private struct EditorialRulerScrubberView: View {
                 switch phase {
                 case .active(let location):
                     if !isHovered {
-                        withAnimation(EditorialVinylMotion.animation(EditorialVinylMotion.stateChange, reduceMotion: reduceMotion)) {
+                        withAnimation(EditorialVinylMotion.hoverAnimation(isHovered: true, reduceMotion: reduceMotion)) {
                             isHovered = true
                         }
                     }
                     hoverLocationX = location.x
                 case .ended:
-                    withAnimation(EditorialVinylMotion.animation(EditorialVinylMotion.stateChange, reduceMotion: reduceMotion)) {
+                    withAnimation(EditorialVinylMotion.hoverAnimation(isHovered: false, reduceMotion: reduceMotion)) {
                         isHovered = false
                     }
                     hoverLocationX = nil
@@ -588,13 +621,13 @@ private struct EditorialRulerScrubberView: View {
                 DragGesture(minimumDistance: 0)
                     .onChanged { value in
                         guard isEnabled, duration > 0 else { return }
-                        let target = targetTime(forLocationX: value.location.x, trackWidth: trackWidth)
+                        let target = targetTime(forLocationX: value.location.x, trackWidth: trackWidth, duration: duration)
                         hoverLocationX = value.location.x
                         if !isDraggingLocal {
                             isDraggingLocal = true
-                            onBeginScrubbing(target)
+                            playerStore.beginScrubbing(to: target)
                         } else {
-                            onUpdateScrubbing(target)
+                            playerStore.updateScrubbing(to: target)
                         }
                     }
                     .onEnded { value in
@@ -602,9 +635,9 @@ private struct EditorialRulerScrubberView: View {
                             isDraggingLocal = false
                             return
                         }
-                        let target = targetTime(forLocationX: value.location.x, trackWidth: trackWidth)
+                        let target = targetTime(forLocationX: value.location.x, trackWidth: trackWidth, duration: duration)
                         isDraggingLocal = false
-                        onEndScrubbing(target)
+                        playerStore.endScrubbing(at: target)
                     }
             )
             .accessibilityElement(children: .ignore)
@@ -616,15 +649,21 @@ private struct EditorialRulerScrubberView: View {
                 guard isEnabled, duration > 0 else { return }
                 let delta: TimeInterval = direction == .increment ? 5 : -5
                 let next = min(max(currentTime + delta, 0), duration)
-                onEndScrubbing(next)
+                playerStore.endScrubbing(at: next)
             }
         }
         .frame(height: 40)
     }
 
-    private func resolvedTime() -> TimeInterval {
+    private func resolvedTime(
+        anchor: PlaybackAnchor?,
+        duration: TimeInterval,
+        isPlaying: Bool,
+        isScrubbing: Bool,
+        scrubPreviewTime: TimeInterval
+    ) -> TimeInterval {
         guard duration > 0 else { return 0 }
-        if isScrubbing || isDraggingLocal {
+        if isScrubbing {
             return min(max(scrubPreviewTime, 0), duration)
         }
         guard let anchor else { return 0 }
@@ -635,12 +674,12 @@ private struct EditorialRulerScrubberView: View {
         return min(max(anchor.trackTime, 0), duration)
     }
 
-    private func resolvedFraction(for time: TimeInterval) -> CGFloat {
+    private func resolvedFraction(for time: TimeInterval, duration: TimeInterval) -> CGFloat {
         guard duration > 0 else { return 0 }
         return CGFloat(min(max(time / duration, 0), 1))
     }
 
-    private func targetTime(forLocationX locationX: CGFloat, trackWidth: CGFloat) -> TimeInterval {
+    private func targetTime(forLocationX locationX: CGFloat, trackWidth: CGFloat, duration: TimeInterval) -> TimeInterval {
         guard duration > 0, trackWidth > 0 else { return 0 }
         let ratio = min(max(locationX / trackWidth, 0), 1)
         return TimeInterval(ratio) * duration

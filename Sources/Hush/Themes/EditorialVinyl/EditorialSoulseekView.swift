@@ -14,6 +14,7 @@ public struct EditorialSoulseekView: View {
     @Environment(\.editorialPalette) private var palette
     @Environment(\.l10n) private var l10n
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Namespace private var subTabNamespace
 
     @State private var expandedAlbumIDs: Set<String> = []
     @State private var dismissedNoShareWarning: Bool = false
@@ -286,9 +287,8 @@ public struct EditorialSoulseekView: View {
         let isSelected = store.selectedTab == tab
 
         return Button {
-            withAnimation(EditorialVinylMotion.animation(EditorialVinylMotion.stateChange, reduceMotion: reduceMotion)) {
-                store.selectedTab = tab
-            }
+            // Hard cut (0 ms) on tab content below; only the active indicator background moves locally.
+            store.selectedTab = tab
         } label: {
             HStack(spacing: 6) {
                 Text(title)
@@ -299,13 +299,31 @@ public struct EditorialSoulseekView: View {
                     Text("\(count)")
                         .font(EditorialVinylFont.labelSM(size: 10))
                         .monospacedDigit()
+                        .editorialNumericTransition(value: count)
                         .foregroundStyle(isSelected ? palette.vermilion : palette.textMuted)
                 }
             }
             .foregroundStyle(isSelected ? palette.controlOnFill : palette.textPrimary)
             .padding(.horizontal, EditorialVinylSpacing.gutterMD)
             .frame(height: 30)
-            .background(isSelected ? palette.controlFill : palette.canvas)
+            .background {
+                ZStack {
+                    Rectangle()
+                        .fill(palette.canvas)
+                    if isSelected {
+                        Rectangle()
+                            .fill(palette.controlFill)
+                            .matchedGeometryEffect(id: "soulseek.subtab.fill", in: subTabNamespace)
+                    }
+                }
+                .animation(
+                    EditorialVinylMotion.animation(
+                        EditorialVinylMotion.segmentIndicator,
+                        reduceMotion: reduceMotion
+                    ),
+                    value: store.selectedTab
+                )
+            }
             .overlay {
                 Rectangle()
                     .strokeBorder(
@@ -315,8 +333,10 @@ public struct EditorialSoulseekView: View {
             }
             .contentShape(Rectangle())
         }
-        .buttonStyle(EditorialTactileButtonStyle(pressedScale: 0.97))
+        .buttonStyle(EditorialTactileButtonStyle())
         .hushPointerCursor()
+        .accessibilityLabel(count.map { "\(title), \($0)" } ?? title)
+        .accessibilityAddTraits(isSelected ? .isSelected : [])
     }
 
     // MARK: - Search Tab
@@ -353,6 +373,7 @@ public struct EditorialSoulseekView: View {
                                 .frame(width: 16, height: 16)
                         }
                         .buttonStyle(.plain)
+                        .accessibilityLabel(l10n.actionClear)
                     }
                 }
                 .padding(.horizontal, EditorialVinylSpacing.gutterSM + 2)
@@ -369,6 +390,7 @@ public struct EditorialSoulseekView: View {
                 .disabled(trimmedQuery.isEmpty)
                 .opacity(trimmedQuery.isEmpty ? 0.42 : 1.0)
                 .help(l10n.slskSaveToWishlistHelp)
+                .accessibilityLabel(l10n.slskSaveToWishlistHelp)
 
                 if store.isSearching {
                     EditorialOutlineButton(l10n.slskStopButton, systemImage: "stop.fill", isActive: true) {
@@ -521,8 +543,9 @@ public struct EditorialSoulseekView: View {
                                         .strokeBorder(palette.vermilion.opacity(0.65), lineWidth: 1)
                                 }
                             }
-                            .buttonStyle(EditorialTactileButtonStyle(pressedScale: 0.97))
+                            .buttonStyle(EditorialTactileButtonStyle())
                             .hushPointerCursor()
+                            .accessibilityLabel(l10n.slskResetFilters)
                         }
                     }
                 }
@@ -537,6 +560,7 @@ public struct EditorialSoulseekView: View {
                         .font(EditorialVinylFont.labelSM(size: 10))
                         .foregroundStyle(palette.textSecondary)
                         .monospacedDigit()
+                        .editorialNumericTransition(value: countText)
                         .fixedSize()
                 }
             }
@@ -566,8 +590,10 @@ public struct EditorialSoulseekView: View {
                 }
                 .contentShape(Rectangle())
         }
-        .buttonStyle(EditorialTactileButtonStyle(pressedScale: 0.97))
+        .buttonStyle(EditorialTactileButtonStyle())
         .hushPointerCursor()
+        .accessibilityLabel(title)
+        .accessibilityAddTraits(isSelected ? .isSelected : [])
     }
 
     private var exactSampleRateMenu: some View {
@@ -748,6 +774,7 @@ public struct EditorialSoulseekView: View {
                 }
                 .buttonStyle(.plain)
                 .hushPointerCursor()
+                .accessibilityLabel(isExpanded ? "Collapse \(card.displayTitle)" : "Expand \(card.displayTitle)")
 
                 VStack(alignment: .leading, spacing: 4) {
                     HStack(spacing: EditorialVinylSpacing.gutterSM) {
@@ -1023,6 +1050,7 @@ public struct EditorialSoulseekView: View {
                         EditorialOutlineButton("", systemImage: "xmark") {
                             Task { await store.cancelGroup(group) }
                         }
+                        .accessibilityLabel("\(l10n.actionCancel) \(group.displayTitle)")
                     }
                 }
 
@@ -1101,6 +1129,7 @@ public struct EditorialSoulseekView: View {
                     }
                     .buttonStyle(.plain)
                     .hushPointerCursor()
+                    .accessibilityLabel("\(l10n.actionPause) \(transfer.fileName)")
                 } else if !transfer.status.isFinished {
                     Button {
                         Task { await store.retryTransfer(transfer) }
@@ -1112,6 +1141,7 @@ public struct EditorialSoulseekView: View {
                     }
                     .buttonStyle(.plain)
                     .hushPointerCursor()
+                    .accessibilityLabel("\(l10n.slskRetry) \(transfer.fileName)")
                 }
 
                 Button {
@@ -1124,6 +1154,7 @@ public struct EditorialSoulseekView: View {
                 }
                 .buttonStyle(.plain)
                 .hushPointerCursor()
+                .accessibilityLabel("\(l10n.actionCancel) \(transfer.fileName)")
             }
         }
         .padding(.horizontal, EditorialVinylSpacing.gutterMD)

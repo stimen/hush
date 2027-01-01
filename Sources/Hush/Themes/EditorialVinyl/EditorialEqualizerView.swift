@@ -87,8 +87,10 @@ public struct EditorialEqualizerView: View {
                         )
                 }
             }
-            .buttonStyle(EditorialTactileButtonStyle(pressedScale: 0.97))
+            .buttonStyle(EditorialTactileButtonStyle())
             .hushPointerCursor()
+            .accessibilityLabel(l10n.eqTitle)
+            .accessibilityValue(profile.isEnabled ? l10n.toggleOn : l10n.toggleOff)
 
             // Simple / Full Mode Switcher
             HStack(spacing: 0) {
@@ -229,6 +231,8 @@ public struct EditorialEqualizerView: View {
         }
         .buttonStyle(.plain)
         .hushPointerCursor()
+        .accessibilityLabel(title)
+        .accessibilityAddTraits(selected ? .isSelected : [])
     }
 
     private func commitSavePreset() {
@@ -279,6 +283,8 @@ public struct EditorialEqualizerView: View {
                 }
                 .buttonStyle(.plain)
                 .hushPointerCursor()
+                .accessibilityLabel(l10n.eqDawnCompatibility)
+                .accessibilityValue(equalizerStore.isDawnPro2CompatibilityMode ? l10n.toggleOn : l10n.toggleOff)
 
                 Spacer(minLength: 8)
 
@@ -418,6 +424,8 @@ public struct EditorialEqualizerView: View {
                 }
                 .buttonStyle(.plain)
                 .hushPointerCursor()
+                .accessibilityLabel(l10n.eqRTAToggle)
+                .accessibilityValue(equalizerStore.isRTAEnabled ? l10n.toggleOn : l10n.toggleOff)
 
                 editorialSmallButton(l10n.eqAddBand, highlighted: true) {
                     equalizerStore.addBand()
@@ -464,33 +472,38 @@ public struct EditorialEqualizerView: View {
 
     private var fullParametricView: some View {
         VStack(alignment: .leading, spacing: 10) {
-            EditorialPEQCurveCanvas(
-                bands: profile.fullBands,
-                preampDB: equalizerStore.effectivePreampDB,
-                selectedBandID: equalizerStore.selectedBandID,
-                rtaEnabled: equalizerStore.isRTAEnabled,
-                rtaBins: equalizerStore.rtaBins,
-                onSelectBand: { id in
-                    equalizerStore.selectBand(id: id)
-                },
-                onDragBand: { id, freq, gain in
-                    equalizerStore.updateBand(id: id, frequency: freq, gainDB: gain)
-                },
-                onResetBandGain: { id in
-                    equalizerStore.updateBand(id: id, gainDB: 0.0)
-                },
-                onAdjustSelectedQ: { delta in
-                    guard let selectedID = equalizerStore.selectedBandID,
-                          let band = profile.fullBands.first(where: { $0.id == selectedID }) else {
-                        return
+            ZStack {
+                // Leaf RTA spectrum overlay reads `equalizerStore.rtaBins` in isolation so FFT updates
+                // never invalidate `EditorialEqualizerView`, `EditorialPEQCurveCanvas`, or the band table.
+                EditorialRTAOverlayCanvas(equalizerStore: equalizerStore)
+                    .allowsHitTesting(false)
+
+                EditorialPEQCurveCanvas(
+                    bands: profile.fullBands,
+                    preampDB: equalizerStore.effectivePreampDB,
+                    selectedBandID: equalizerStore.selectedBandID,
+                    onSelectBand: { id in
+                        equalizerStore.selectBand(id: id)
+                    },
+                    onDragBand: { id, freq, gain in
+                        equalizerStore.updateBand(id: id, frequency: freq, gainDB: gain)
+                    },
+                    onResetBandGain: { id in
+                        equalizerStore.updateBand(id: id, gainDB: 0.0)
+                    },
+                    onAdjustSelectedQ: { delta in
+                        guard let selectedID = equalizerStore.selectedBandID,
+                              let band = profile.fullBands.first(where: { $0.id == selectedID }) else {
+                            return
+                        }
+                        let factor = delta > 0 ? 1.08 : (1.0 / 1.08)
+                        equalizerStore.updateBand(id: selectedID, q: band.q * factor)
+                    },
+                    onDoubleClickAddBand: { freq, gain in
+                        equalizerStore.addBand(type: .peak, frequency: freq, gainDB: gain, q: 1.0)
                     }
-                    let factor = delta > 0 ? 1.08 : (1.0 / 1.08)
-                    equalizerStore.updateBand(id: selectedID, q: band.q * factor)
-                },
-                onDoubleClickAddBand: { freq, gain in
-                    equalizerStore.addBand(type: .peak, frequency: freq, gainDB: gain, q: 1.0)
-                }
-            )
+                )
+            }
             .frame(height: 220)
             .background(palette.surfaceElevated)
             .overlay {
@@ -595,10 +608,11 @@ public struct EditorialEqualizerView: View {
                         )
                 }
         }
-        .buttonStyle(EditorialTactileButtonStyle(pressedScale: 0.97))
+        .buttonStyle(EditorialTactileButtonStyle())
         .disabled(disabled)
         .opacity(disabled ? 0.42 : 1.0)
         .hushPointerCursor(!disabled)
+        .accessibilityLabel(title)
     }
 
     private func formatSignedDB(_ db: Double) -> String {
@@ -700,6 +714,36 @@ private struct EditorialVerticalEQFader: View {
     }
 }
 
+// MARK: - Isolated Leaf RTA Spectrum Overlay
+
+@MainActor
+private struct EditorialRTAOverlayCanvas: View {
+    let equalizerStore: EqualizerStore
+
+    @Environment(\.editorialPalette) private var palette
+
+    var body: some View {
+        if equalizerStore.isRTAEnabled {
+            let bins = equalizerStore.rtaBins
+            Canvas { context, size in
+                guard !bins.isEmpty else { return }
+                let barWidth = size.width / CGFloat(bins.count)
+                for (i, db) in bins.enumerated() {
+                    let normalized = CGFloat(min(max((db + 96.0) / 96.0, 0), 1))
+                    let barHeight = normalized * size.height
+                    let rect = CGRect(
+                        x: CGFloat(i) * barWidth + 1,
+                        y: size.height - barHeight,
+                        width: max(1, barWidth - 2),
+                        height: barHeight
+                    )
+                    context.fill(Path(rect), with: .color(palette.textMuted.opacity(0.18)))
+                }
+            }
+        }
+    }
+}
+
 // MARK: - Full Mode Interactive Log-Scale Frequency Response Graph
 
 @MainActor
@@ -707,8 +751,6 @@ private struct EditorialPEQCurveCanvas: View {
     let bands: [EQBand]
     let preampDB: Double
     let selectedBandID: UUID?
-    let rtaEnabled: Bool
-    let rtaBins: [Float]
     let onSelectBand: (UUID?) -> Void
     let onDragBand: (UUID, Double, Double) -> Void
     let onResetBandGain: (UUID) -> Void
@@ -735,9 +777,6 @@ private struct EditorialPEQCurveCanvas: View {
             ZStack {
                 Canvas { context, canvasSize in
                     drawGrid(in: &context, size: canvasSize)
-                    if rtaEnabled {
-                        drawRTABars(in: &context, size: canvasSize)
-                    }
                     drawSelectedBandCurve(in: &context, size: canvasSize)
                     drawCombinedCurve(in: &context, size: canvasSize)
                     drawNodes(in: &context, size: canvasSize)
@@ -869,22 +908,6 @@ private struct EditorialPEQCurveCanvas: View {
                     anchor: .leading
                 )
             }
-        }
-    }
-
-    private func drawRTABars(in context: inout GraphicsContext, size: CGSize) {
-        guard !rtaBins.isEmpty else { return }
-        let barWidth = size.width / CGFloat(rtaBins.count)
-        for (i, db) in rtaBins.enumerated() {
-            let normalized = CGFloat(min(max((db + 96.0) / 96.0, 0), 1))
-            let barHeight = normalized * size.height
-            let rect = CGRect(
-                x: CGFloat(i) * barWidth + 1,
-                y: size.height - barHeight,
-                width: max(1, barWidth - 2),
-                height: barHeight
-            )
-            context.fill(Path(rect), with: .color(palette.textMuted.opacity(0.18)))
         }
     }
 

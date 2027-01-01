@@ -129,6 +129,8 @@ public struct HushSettingsWindowView: View {
         }
         .buttonStyle(.plain)
         .hushPointerCursor()
+        .accessibilityLabel(title)
+        .accessibilityAddTraits(isSelected ? .isSelected : [])
     }
 
     // MARK: - General Tab
@@ -145,10 +147,12 @@ public struct HushSettingsWindowView: View {
                     title: l10n.settingsEditorialAppearance,
                     selectedAppearance: preferences.editorialAppearance,
                     onSelect: { appearance in
-                        let anim: Animation = reduceMotion
-                            ? .easeOut(duration: 0.12)
-                            : EditorialVinylMotion.stateChange
-                        withAnimation(anim) {
+                        withAnimation(
+                            EditorialVinylMotion.animation(
+                                EditorialVinylMotion.stateChange,
+                                reduceMotion: reduceMotion
+                            )
+                        ) {
                             preferences.editorialAppearance = appearance
                         }
                     }
@@ -317,6 +321,7 @@ private struct EditorialAppearanceOptionButton: View {
     let isSelected: Bool
     let action: () -> Void
 
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var isHovered: Bool = false
 
     var body: some View {
@@ -333,11 +338,11 @@ private struct EditorialAppearanceOptionButton: View {
             .padding(.vertical, 8)
             .padding(.horizontal, 6)
             .background(
-                RoundedRectangle(cornerRadius: 6, style: .continuous)
+                Rectangle()
                     .fill(isSelected ? Color.primary.opacity(0.08) : (isHovered ? Color.primary.opacity(0.04) : Color.clear))
             )
             .overlay {
-                RoundedRectangle(cornerRadius: 6, style: .continuous)
+                Rectangle()
                     .strokeBorder(
                         isSelected ? Color.primary.opacity(0.32) : Color.primary.opacity(0.12),
                         lineWidth: 1
@@ -346,9 +351,14 @@ private struct EditorialAppearanceOptionButton: View {
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
+        .hushPointerCursor()
         .onHover { hovering in
-            isHovered = hovering
+            withAnimation(EditorialVinylMotion.hoverAnimation(isHovered: hovering, reduceMotion: reduceMotion)) {
+                isHovered = hovering
+            }
         }
+        .accessibilityLabel(appearance.displayName)
+        .accessibilityAddTraits(isSelected ? .isSelected : [])
     }
 
     @ViewBuilder
@@ -455,11 +465,11 @@ private struct LanguagePickerSection: View {
                             .padding(.vertical, 6)
                             .padding(.horizontal, 6)
                             .background(
-                                RoundedRectangle(cornerRadius: 6, style: .continuous)
+                                Rectangle()
                                     .fill(isSelected ? Color.primary.opacity(0.08) : Color.clear)
                             )
                             .overlay {
-                                RoundedRectangle(cornerRadius: 6, style: .continuous)
+                                Rectangle()
                                     .strokeBorder(
                                         isSelected ? Color.primary.opacity(0.32) : Color.primary.opacity(0.12),
                                         lineWidth: 1
@@ -468,6 +478,9 @@ private struct LanguagePickerSection: View {
                             .contentShape(Rectangle())
                     }
                     .buttonStyle(.plain)
+                    .hushPointerCursor()
+                    .accessibilityLabel(language.displayName)
+                    .accessibilityAddTraits(isSelected ? .isSelected : [])
                 }
             }
         }

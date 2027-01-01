@@ -692,7 +692,7 @@ private struct EditorialSyncedLyricsCanvasView: View {
                     if reduceMotion {
                         proxy.scrollTo(newIndex, anchor: .center)
                     } else {
-                        withAnimation(EditorialVinylMotion.emilEaseOut(duration: 0.28)) {
+                        withAnimation(EditorialVinylMotion.stateChange) {
                             proxy.scrollTo(newIndex, anchor: .center)
                         }
                     }
@@ -767,19 +767,22 @@ private struct EditorialSyncedLyricsCanvasView: View {
             .disabled(line.startTime == nil)
             .hushPointerCursor(line.startTime != nil)
             .onHover { hovering in
-                if hovering {
-                    hoveredLineIndex = offset
-                } else if hoveredLineIndex == offset {
-                    hoveredLineIndex = nil
+                withAnimation(EditorialVinylMotion.hoverAnimation(isHovered: hovering, reduceMotion: reduceMotion)) {
+                    if hovering {
+                        hoveredLineIndex = offset
+                    } else if hoveredLineIndex == offset {
+                        hoveredLineIndex = nil
+                    }
                 }
             }
             .animation(
                 EditorialVinylMotion.animation(
-                    EditorialVinylMotion.emilEaseOut(duration: 0.14),
+                    EditorialVinylMotion.stateChange,
                     reduceMotion: reduceMotion
                 ),
                 value: isActive
             )
+            .accessibilityLabel("\(timestampText), \(line.text)")
             .accessibilityAddTraits(isActive ? .isSelected : [])
         }
     }

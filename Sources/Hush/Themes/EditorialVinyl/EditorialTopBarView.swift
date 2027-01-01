@@ -120,6 +120,7 @@ private struct GlassTrafficLightButton: View {
     let accessibilityTitle: String
     let action: () -> Void
 
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var isPressed: Bool = false
 
     private var showsColor: Bool {
@@ -197,7 +198,10 @@ private struct GlassTrafficLightButton: View {
                 .onChanged { _ in isPressed = true }
                 .onEnded { _ in isPressed = false }
         )
-        .animation(.easeOut(duration: 0.1), value: isGroupHovered)
+        .animation(
+            EditorialVinylMotion.hoverAnimation(isHovered: isGroupHovered, reduceMotion: reduceMotion),
+            value: isGroupHovered
+        )
         .accessibilityLabel(accessibilityTitle)
     }
 }

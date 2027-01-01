@@ -216,6 +216,7 @@ public struct EditorialQueueNextSideView: View {
                     .editorialLabelSM()
                     .foregroundStyle(palette.textMuted)
                     .monospacedDigit()
+                    .editorialNumericTransition(value: summaryText)
                     .lineLimit(1)
 
                 if !manualTracks.isEmpty {
@@ -303,6 +304,7 @@ public struct EditorialQueueNextSideView: View {
                     .editorialLabelSM()
                     .foregroundStyle(palette.textMuted)
                     .monospacedDigit()
+                    .editorialNumericTransition(value: summaryText)
                     .lineLimit(1)
                     .fixedSize(horizontal: true, vertical: false)
             }
@@ -404,12 +406,13 @@ public struct EditorialQueueNextSideView: View {
                 .frame(height: 1)
         }
         .animation(
-            EditorialVinylMotion.animation(
-                EditorialVinylMotion.emilEaseOut(duration: 0.10),
+            EditorialVinylMotion.hoverAnimation(
+                isHovered: isHovered,
                 reduceMotion: reduceMotion
             ),
             value: isHovered
         )
+        .accessibilityLabel("\(indexCode). \(track.title), \(track.artist), \(EditorialVinylFormatting.formatEditorialDuration(track.duration))")
     }
 
     private func rowColumns(
@@ -484,13 +487,16 @@ public struct EditorialQueueNextSideView: View {
         let upcomingDuration = playerStore.queueStore.sourceUpcoming.reduce(0) { $0 + $1.duration }
         let totalRuntime = nowDuration + manualDuration + upcomingDuration
 
+        let runtimeText = "\(l10n.queueTotalRuntime) \(EditorialVinylFormatting.formatEditorialDuration(totalRuntime))"
+
         return HStack(spacing: EditorialVinylSpacing.gutterMD) {
             Spacer(minLength: EditorialVinylSpacing.gutterSM)
 
-            Text("\(l10n.queueTotalRuntime) \(EditorialVinylFormatting.formatEditorialDuration(totalRuntime))")
+            Text(runtimeText)
                 .editorialLabelSM()
                 .foregroundStyle(palette.textMuted)
                 .monospacedDigit()
+                .editorialNumericTransition(value: runtimeText)
                 .lineLimit(1)
                 .fixedSize(horizontal: true, vertical: false)
         }

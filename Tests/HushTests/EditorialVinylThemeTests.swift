@@ -1,4 +1,5 @@
 import Foundation
+import SwiftUI
 import Testing
 @testable import Hush
 
@@ -161,5 +162,138 @@ struct EditorialVinylThemeTests {
         #expect(ru.allFilterLabel(count: 22) == "ВСЕ (22)")
         #expect(ru.sortLabel(.recentlyAdded) == "НЕДАВНИЕ")
         #expect(ru.audioPathTitle == "АУДИОТРАКТ")
+    }
+
+    @Test("Genre deduplication merges AMBIENT/AMBIENT MUSIC, R&B/RNB, and Drum & Bass/Drum and Bass without mutating search")
+    func genreDedupMergesVariantsAndPreservesRawSearch() {
+        let trackAmbient = Track(
+            id: "t-amb",
+            url: URL(fileURLWithPath: "/tmp/amb/01.flac"),
+            title: "Drift",
+            artist: "Brian Eno",
+            albumArtist: "Brian Eno",
+            albumTitle: "Ambient 1",
+            albumID: "alb-amb",
+            trackNumber: 1,
+            discNumber: 1,
+            year: 1978,
+            duration: 210,
+            format: AudioFormatInfo(codec: "FLAC", sampleRate: 44_100, bitDepth: 16, channels: 2),
+            artworkKey: "k-amb"
+        )
+        let trackAmbientMusic = Track(
+            id: "t-amb-music",
+            url: URL(fileURLWithPath: "/tmp/ambm/01.flac"),
+            title: "Selected Works",
+            artist: "Aphex Twin",
+            albumArtist: "Aphex Twin",
+            albumTitle: "SAW II",
+            albumID: "alb-amb-music",
+            trackNumber: 1,
+            discNumber: 1,
+            year: 1994,
+            duration: 240,
+            format: AudioFormatInfo(codec: "FLAC", sampleRate: 44_100, bitDepth: 16, channels: 2),
+            artworkKey: "k-ambm"
+        )
+
+        let albumAmbient = Album(
+            id: "alb-amb",
+            title: "Ambient 1",
+            artist: "Brian Eno",
+            year: 1978,
+            genre: "Ambient, R&B",
+            folderURL: URL(fileURLWithPath: "/tmp/amb"),
+            artworkKey: "k-amb",
+            tracks: [trackAmbient]
+        )
+        let albumAmbientMusic = Album(
+            id: "alb-amb-music",
+            title: "SAW II",
+            artist: "Aphex Twin",
+            year: 1994,
+            genre: "Ambient Music; RNB, Drum & Bass",
+            folderURL: URL(fileURLWithPath: "/tmp/ambm"),
+            artworkKey: "k-ambm",
+            tracks: [trackAmbientMusic]
+        )
+        let albumDnB = Album(
+            id: "alb-dnb",
+            title: "Timeless",
+            artist: "Goldie",
+            year: 1995,
+            genre: "Drum and Bass",
+            folderURL: URL(fileURLWithPath: "/tmp/dnb"),
+            artworkKey: "k-dnb",
+            tracks: []
+        )
+
+        // Dedup keys collapse redundant suffixes and conjunction variants
+        #expect(EditorialVinylFormatting.genreDedupKey("AMBIENT") == EditorialVinylFormatting.genreDedupKey("AMBIENT MUSIC"))
+        #expect(EditorialVinylFormatting.genreDedupKey("R&B") == EditorialVinylFormatting.genreDedupKey("RNB"))
+        #expect(EditorialVinylFormatting.genreDedupKey("DRUM & BASS") == EditorialVinylFormatting.genreDedupKey("DRUM AND BASS"))
+
+        // Chip catalog exposes one deduplicated chip per equivalence class
+        let catalog = EditorialVinylFormatting.normalizedGenreCatalog(from: [albumAmbient, albumAmbientMusic, albumDnB])
+        #expect(catalog.contains("AMBIENT"))
+        #expect(!catalog.contains("AMBIENT MUSIC"))
+        #expect(catalog.filter { EditorialVinylFormatting.genreDedupKey($0) == "RNB" }.count == 1)
+        #expect(catalog.filter { EditorialVinylFormatting.genreDedupKey($0) == "DRUMNBASS" }.count == 1)
+
+        // Selecting merged chip "AMBIENT" matches both raw tags ("Ambient" and "Ambient Music")
+        #expect(EditorialVinylFormatting.albumMatchesGenre(albumAmbient, selectedGenre: "AMBIENT"))
+        #expect(EditorialVinylFormatting.albumMatchesGenre(albumAmbientMusic, selectedGenre: "AMBIENT"))
+        #expect(!EditorialVinylFormatting.albumMatchesGenre(albumDnB, selectedGenre: "AMBIENT"))
+        #expect(EditorialVinylFormatting.albumMatchesGenre(albumAmbientMusic, selectedGenre: "DRUM AND BASS"))
+        #expect(EditorialVinylFormatting.albumMatchesGenre(albumDnB, selectedGenre: "DRUM & BASS"))
+
+        // Raw metadata and LibrarySearchIndex search by original tag ("Ambient Music") remain intact
+        #expect(albumAmbientMusic.genre == "Ambient Music; RNB, Drum & Bass")
+        let searchIndex = LibrarySearchIndex(albums: [albumAmbient, albumAmbientMusic, albumDnB])
+        let rawTagResults = searchIndex.search("Ambient Music")
+        #expect(rawTagResults.albums.contains(where: { $0.id == albumAmbientMusic.id }))
+    }
+
+    @Test("AppLanguage disambiguates playback status labels from transport action verbs")
+    func playbackStatusAndTransportActionsAreDisambiguated() {
+        let ru = HushStrings.ru
+        #expect(ru.statusPaused != ru.actionPause)
+        #expect(ru.statusPaused == "НА ПАУЗЕ")
+        #expect(ru.actionPause == "ПАУЗА")
+        #expect(ru.actionResume != ru.actionNext)
+        #expect(ru.actionResume == "ПРОДОЛЖИТЬ")
+        #expect(ru.actionNext == "ДАЛЕЕ")
+
+        let en = HushStrings.en
+        #expect(en.statusPaused != en.actionPause)
+        #expect(en.statusPaused == "PAUSED")
+        #expect(en.actionPause == "PAUSE")
+        #expect(en.actionResume != en.actionNext)
+    }
+
+    @Test("EditorialVinylMotion tokens enforce MOTION.md timings, zero bounce, Reduce Motion nil, and scrubbing numeric cutoff")
+    func editorialMotionSpecTokens() {
+        #expect(EditorialVinylMotion.hoverEnterDuration == 0.05)
+        #expect(EditorialVinylMotion.hoverExitDuration == 0.11)
+        #expect(EditorialVinylMotion.numericDuration == 0.14)
+        #expect(EditorialVinylMotion.settleDuration == 0.15)
+        #expect(EditorialVinylMotion.snappyDuration == 0.16)
+
+        // Base snappy curve has exact 0.16s duration and zero bounce
+        #expect(HushMotion.baseSnappy == .snappy(duration: 0.16, extraBounce: 0))
+        #expect(EditorialVinylMotion.segmentIndicator == .snappy(duration: 0.16, extraBounce: 0))
+
+        // Reduce Motion returns nil (instant cut)
+        #expect(EditorialVinylMotion.animation(EditorialVinylMotion.stateChange, reduceMotion: true) == nil)
+        #expect(EditorialVinylMotion.animation(EditorialVinylMotion.stateChange, reduceMotion: false) == EditorialVinylMotion.stateChange)
+        #expect(EditorialVinylMotion.hoverAnimation(isHovered: true, reduceMotion: true) == nil)
+        #expect(EditorialVinylMotion.hoverAnimation(isHovered: false, reduceMotion: true) == nil)
+        #expect(EditorialVinylMotion.hoverAnimation(isHovered: true, reduceMotion: false) != nil)
+        #expect(EditorialVinylMotion.hoverAnimation(isHovered: false, reduceMotion: false) != nil)
+
+        // Numeric transition disables (nil) during active scrubbing (isEnabled == false) and under Reduce Motion
+        #expect(EditorialVinylMotion.numericAnimation(isEnabled: false, reduceMotion: false) == nil)
+        #expect(EditorialVinylMotion.numericAnimation(isEnabled: true, reduceMotion: true) == nil)
+        #expect(EditorialVinylMotion.numericAnimation(isEnabled: true, reduceMotion: false) == EditorialVinylMotion.numericTransition)
     }
 }

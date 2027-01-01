@@ -293,8 +293,9 @@ public struct EditorialAudioPathPopoverView: View {
                                 .strokeBorder(palette.vermilion, lineWidth: EditorialVinylSpacing.borderSecondary)
                         }
                 }
-                .buttonStyle(EditorialTactileButtonStyle(pressedScale: 0.97))
+                .buttonStyle(EditorialTactileButtonStyle())
                 .hushPointerCursor()
+                .accessibilityLabel(l10n.resetVolumeUnity)
             }
         }
     }
@@ -378,8 +379,9 @@ public struct EditorialAudioPathPopoverView: View {
                         .frame(height: 24)
                         .background(palette.controlFill)
                 }
-                .buttonStyle(EditorialTactileButtonStyle(pressedScale: 0.97))
+                .buttonStyle(EditorialTactileButtonStyle())
                 .hushPointerCursor()
+                .accessibilityLabel(l10n.eqOpenInSettings)
             }
         }
     }
@@ -395,9 +397,9 @@ private struct EditorialOutputDeviceRow: View {
     let isDisconnected: Bool
     let action: () -> Void
 
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.editorialPalette) private var palette
     @Environment(\.l10n) private var l10n
-    @Environment(\.openWindow) private var openWindow
     @State private var isHovered: Bool = false
 
     private var rowBackground: Color {
@@ -462,10 +464,12 @@ private struct EditorialOutputDeviceRow: View {
         .buttonStyle(.plain)
         .hushPointerCursor()
         .onHover { hovering in
-            withAnimation(EditorialVinylMotion.stateChange) {
+            withAnimation(EditorialVinylMotion.hoverAnimation(isHovered: hovering, reduceMotion: reduceMotion)) {
                 isHovered = hovering
             }
         }
+        .accessibilityLabel(rateLabel.map { "\(name), \($0)" } ?? name)
+        .accessibilityAddTraits(isSelected ? .isSelected : [])
     }
 }
 
@@ -504,7 +508,7 @@ private struct EditorialModeToggleButton: View {
             }
             .contentShape(Rectangle())
         }
-        .buttonStyle(EditorialTactileButtonStyle(pressedScale: 0.96))
+        .buttonStyle(EditorialTactileButtonStyle())
         .disabled(isDisabled)
         .opacity(isDisabled ? 0.42 : 1.0)
         .hushPointerCursor(!isDisabled)

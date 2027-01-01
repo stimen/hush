@@ -121,6 +121,7 @@ public struct EditorialQualityReportSheet: View {
             EditorialOutlineButton(l10n.actionClose) {
                 onClose()
             }
+            .accessibilityLabel(l10n.actionClose)
         }
         .padding(.bottom, EditorialVinylSpacing.gutterSM)
         .overlay(alignment: .bottom) {

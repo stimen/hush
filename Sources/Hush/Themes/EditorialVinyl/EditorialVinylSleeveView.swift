@@ -165,8 +165,9 @@ public struct EditorialVinylSleeveView: View {
                         .strokeBorder(palette.borderPrimary, lineWidth: EditorialVinylSpacing.borderSecondary)
                 }
             }
-            .buttonStyle(EditorialTactileButtonStyle(pressedScale: 0.97))
+            .buttonStyle(EditorialTactileButtonStyle())
             .hushPointerCursor()
+            .accessibilityLabel(l10n.navArchive)
 
             Spacer(minLength: EditorialVinylSpacing.gutterSM)
 
@@ -247,29 +248,16 @@ public struct EditorialVinylSleeveView: View {
                             .help(displayTitle)
 
                         EditorialLiveElapsedReadout(
-                            isAlbumActive: isThisAlbumActive,
+                            albumID: album.id,
                             fallbackDuration: activeTrack?.duration ?? 0,
-                            anchor: playerStore.playbackAnchor,
-                            duration: playerStore.duration,
-                            isPlaying: playerStore.isPlaying,
-                            isScrubbing: playerStore.isScrubbing,
-                            scrubPreviewTime: playerStore.scrubPreviewTime
+                            playerStore: playerStore
                         )
 
-                        // Inline interactive progress & scrubbing right beneath the Sleeve timecode
-                        EditorialThinScrubberView(
-                            anchor: isThisAlbumActive ? playerStore.playbackAnchor : nil,
-                            duration: isThisAlbumActive
-                                ? (playerStore.duration > 0 ? playerStore.duration : (activeTrack?.duration ?? 0))
-                                : (activeTrack?.duration ?? 0),
-                            isPlaying: isThisAlbumActive && playerStore.isPlaying,
-                            isScrubbing: isThisAlbumActive && playerStore.isScrubbing,
-                            scrubPreviewTime: isThisAlbumActive ? playerStore.scrubPreviewTime : 0,
-                            isEnabled: isThisAlbumActive && (playerStore.duration > 0 || (activeTrack?.duration ?? 0) > 0),
-                            alignment: .center,
-                            onBeginScrubbing: { playerStore.beginScrubbing(to: $0) },
-                            onUpdateScrubbing: { playerStore.updateScrubbing(to: $0) },
-                            onEndScrubbing: { playerStore.endScrubbing(at: $0) }
+                        // Isolated leaf scrubber so scrubbing never redraws Sleeve view or tracklist
+                        EditorialSleeveScrubberHost(
+                            albumID: album.id,
+                            fallbackDuration: activeTrack?.duration ?? 0,
+                            playerStore: playerStore
                         )
                     }
                     .frame(maxWidth: .infinity, alignment: .leading)
@@ -324,15 +312,12 @@ public struct EditorialVinylSleeveView: View {
             } else {
                 LazyVStack(spacing: 0) {
                     ForEach(Array(album.tracks.enumerated()), id: \.element.id) { index, track in
-                        let isCurrentTrack = playerStore.currentTrack?.id == track.id
-
                         EditorialTrackRow(
                             track: track,
                             displayIndex: track.trackNumber ?? (index + 1),
-                            isCurrentTrack: isCurrentTrack,
-                            isPlaying: isCurrentTrack && playerStore.isPlaying,
+                            playerStore: playerStore,
                             onSelect: {
-                                if isCurrentTrack {
+                                if playerStore.currentTrack?.id == track.id {
                                     playerStore.togglePlayPause()
                                 } else {
                                     playerStore.playAlbum(album, startingAt: track)
@@ -350,6 +335,7 @@ public struct EditorialVinylSleeveView: View {
                         )
                     }
                 }
+                .transaction { $0.animation = nil }
             }
         }
     }
@@ -399,7 +385,6 @@ public struct EditorialVinylSleeveView: View {
                     imageContentMode: .fit
                 )
                 .aspectRatio(1, contentMode: .fit)
-                .matchedGeometryEffect(id: "album-\(album.id)", in: artworkNamespace)
 
                 if isCoverHovered {
                     HStack(spacing: EditorialVinylSpacing.gutterXS) {
@@ -418,11 +403,12 @@ public struct EditorialVinylSleeveView: View {
         }
         .buttonStyle(.plain)
         .onHover { hovering in
-            withAnimation(EditorialVinylMotion.animation(EditorialVinylMotion.stateChange, reduceMotion: reduceMotion)) {
+            withAnimation(EditorialVinylMotion.hoverAnimation(isHovered: hovering, reduceMotion: reduceMotion)) {
                 isCoverHovered = hovering
             }
         }
         .help("Play sleeve and open Focus Mode")
+        .accessibilityLabel("\(l10n.navNowPlaying): \(album.title)")
         .contextMenu {
             Button("Play Album") {
                 playerStore.playAlbum(album)
@@ -502,35 +488,65 @@ public struct EditorialVinylSleeveView: View {
 
 // MARK: - Isolated Live Elapsed Readout
 
-/// Leaf `TimelineView` so playback time updates never invalidate the parent sleeve view.
+/// Leaf `TimelineView` reading `playerStore` directly so timer ticks and scrubbing never invalidate
+/// `EditorialVinylSleeveView.body`. Disables `.numericText` while `isScrubbing == true`.
 @MainActor
 private struct EditorialLiveElapsedReadout: View {
-    let isAlbumActive: Bool
+    let albumID: String
     let fallbackDuration: TimeInterval
-    let anchor: PlaybackAnchor?
-    let duration: TimeInterval
-    let isPlaying: Bool
-    let isScrubbing: Bool
-    let scrubPreviewTime: TimeInterval
+    let playerStore: PlayerStore
 
     @Environment(\.editorialPalette) private var palette
 
     var body: some View {
+        let isAlbumActive = playerStore.currentTrack?.albumID == albumID
+        let isPlaying = playerStore.isPlaying
+        let isScrubbing = playerStore.isScrubbing
+        let duration = playerStore.duration
+        let anchor = playerStore.playbackAnchor
+        let scrubPreviewTime = playerStore.scrubPreviewTime
+
         TimelineView(.animation(minimumInterval: 0.25, paused: !(isAlbumActive && isPlaying) || isScrubbing)) { _ in
             let total = isAlbumActive && duration > 0 ? duration : fallbackDuration
-            let elapsed = isAlbumActive ? resolvedElapsedTime(total: total) : 0
+            let elapsed = isAlbumActive
+                ? resolvedElapsedTime(
+                    total: total,
+                    anchor: anchor,
+                    isPlaying: isPlaying,
+                    isScrubbing: isScrubbing,
+                    scrubPreviewTime: scrubPreviewTime
+                )
+                : 0
             let elapsedText = EditorialVinylFormatting.formatEditorialDuration(elapsed)
             let totalText = EditorialVinylFormatting.formatEditorialDuration(total)
 
-            Text("\(elapsedText) / \(totalText)")
-                .editorialLabelSM()
-                .foregroundStyle(palette.textMuted)
-                .monospacedDigit()
-                .lineLimit(1)
+            HStack(spacing: 4) {
+                Text(elapsedText)
+                    .editorialLabelSM()
+                    .foregroundStyle(palette.textMuted)
+                    .monospacedDigit()
+                    .editorialNumericTransition(value: elapsedText, isActive: isAlbumActive && !isScrubbing)
+                Text("/")
+                    .editorialLabelSM()
+                    .foregroundStyle(palette.textMuted)
+                Text(totalText)
+                    .editorialLabelSM()
+                    .foregroundStyle(palette.textMuted)
+                    .monospacedDigit()
+            }
+            .lineLimit(1)
+            .accessibilityElement(children: .ignore)
+            .accessibilityLabel("\(elapsedText) / \(totalText)")
         }
     }
 
-    private func resolvedElapsedTime(total: TimeInterval) -> TimeInterval {
+    private func resolvedElapsedTime(
+        total: TimeInterval,
+        anchor: PlaybackAnchor?,
+        isPlaying: Bool,
+        isScrubbing: Bool,
+        scrubPreviewTime: TimeInterval
+    ) -> TimeInterval {
         guard total > 0 else { return 0 }
         if isScrubbing {
             return min(max(scrubPreviewTime, 0), total)
@@ -544,14 +560,41 @@ private struct EditorialLiveElapsedReadout: View {
     }
 }
 
+/// Leaf scrubber wrapper isolating `playbackAnchor` / `isScrubbing` / `scrubPreviewTime` from the Sleeve view.
+@MainActor
+private struct EditorialSleeveScrubberHost: View {
+    let albumID: String
+    let fallbackDuration: TimeInterval
+    let playerStore: PlayerStore
+
+    var body: some View {
+        let isAlbumActive = playerStore.currentTrack?.albumID == albumID
+        let effectiveDuration = isAlbumActive
+            ? (playerStore.duration > 0 ? playerStore.duration : fallbackDuration)
+            : fallbackDuration
+
+        EditorialThinScrubberView(
+            anchor: isAlbumActive ? playerStore.playbackAnchor : nil,
+            duration: effectiveDuration,
+            isPlaying: isAlbumActive && playerStore.isPlaying,
+            isScrubbing: isAlbumActive && playerStore.isScrubbing,
+            scrubPreviewTime: isAlbumActive ? playerStore.scrubPreviewTime : 0,
+            isEnabled: isAlbumActive && effectiveDuration > 0,
+            alignment: .center,
+            onBeginScrubbing: { playerStore.beginScrubbing(to: $0) },
+            onUpdateScrubbing: { playerStore.updateScrubbing(to: $0) },
+            onEndScrubbing: { playerStore.endScrubbing(at: $0) }
+        )
+    }
+}
+
 // MARK: - Hairline Tracklist Row
 
 @MainActor
 private struct EditorialTrackRow: View {
     let track: Track
     let displayIndex: Int
-    let isCurrentTrack: Bool
-    let isPlaying: Bool
+    let playerStore: PlayerStore
     let onSelect: () -> Void
     let onPlayTrack: () -> Void
     let onPlayNext: () -> Void
@@ -561,14 +604,13 @@ private struct EditorialTrackRow: View {
     @Environment(\.editorialPalette) private var palette
     @State private var isHovered: Bool = false
 
-    private var rowBackground: Color {
-        if isCurrentTrack {
-            return palette.surfaceDim
-        }
-        return isHovered ? palette.surfaceDim.opacity(0.6) : Color.clear
-    }
-
     var body: some View {
+        let isCurrentTrack = playerStore.currentTrack?.id == track.id
+        let isPlaying = isCurrentTrack && playerStore.isPlaying
+        let rowBackground: Color = isCurrentTrack
+            ? palette.surfaceDim
+            : (isHovered ? palette.surfaceDim.opacity(0.6) : Color.clear)
+
         Button(action: onSelect) {
             HStack(alignment: .center, spacing: EditorialVinylSpacing.gutterMD) {
                 HStack(spacing: EditorialVinylSpacing.gutterSM) {
@@ -577,6 +619,7 @@ private struct EditorialTrackRow: View {
                         .foregroundStyle(
                             isCurrentTrack ? palette.textPrimary : palette.textMuted
                         )
+                        .monospacedDigit()
                         .frame(width: 24, alignment: .leading)
 
                     if isCurrentTrack {
@@ -602,6 +645,7 @@ private struct EditorialTrackRow: View {
                     .foregroundStyle(
                         isCurrentTrack ? palette.textPrimary : palette.textMuted
                     )
+                    .monospacedDigit()
                     .lineLimit(1)
             }
             .padding(.vertical, EditorialVinylSpacing.gutterSM)
@@ -610,16 +654,18 @@ private struct EditorialTrackRow: View {
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
+        .hushPointerCursor()
         .overlay(alignment: .bottom) {
             Rectangle()
                 .fill(palette.borderHairline)
                 .frame(height: 1)
         }
         .onHover { hovering in
-            withAnimation(EditorialVinylMotion.animation(EditorialVinylMotion.stateChange, reduceMotion: reduceMotion)) {
+            withAnimation(EditorialVinylMotion.hoverAnimation(isHovered: hovering, reduceMotion: reduceMotion)) {
                 isHovered = hovering
             }
         }
+        .accessibilityLabel("\(EditorialVinylFormatting.zeroPaddedIndex(displayIndex)). \(track.title), \(EditorialVinylFormatting.formatEditorialDuration(track.duration))")
         .contextMenu {
             Button("Play Track", action: onPlayTrack)
             Button("Play Next", action: onPlayNext)
